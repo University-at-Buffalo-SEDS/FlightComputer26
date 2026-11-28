@@ -22,11 +22,6 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "Release"
       }
-    },
-    {
-      "name": "HostDebug",
-      "generator": "Ninja",
-      "binaryDir": "${sourceDir}/build/${presetName}"
     }
   ],
   "buildPresets": [
@@ -37,16 +32,6 @@
     {
       "name": "Release",
       "configurePreset": "Release"
-    },
-    {
-      "name": "HostDebug",
-      "configurePreset": "HostDebug"
-    }
-  ],
-  "testPresets": [
-    {
-      "name": "Host machine testing (Debug)",
-      "configurePreset": "HostDebug"
     }
   ]
 }

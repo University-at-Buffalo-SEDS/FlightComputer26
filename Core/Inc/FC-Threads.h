@@ -25,6 +25,12 @@ void telemetry_wake(void);
 void telemetry_thread_entry(ULONG);
 UINT create_telemetry_thread(TX_BYTE_POOL *);
 
+#else
+
+/* No telemetry thread in this image: the wake after commands and router
+ * use (control_thread.c) has nothing to wake. */
+static inline void telemetry_wake(void) {}
+
 #endif /* TELEMETRY_ENABLED + FAKESTATION */
 
 

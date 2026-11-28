@@ -31,8 +31,14 @@ void can_bus_process_rx(void);
 int can_bus_rx_pending(void);
 
 /* Called from the FDCAN RX interrupt after frames enter the ring. Provided by
- * the task that runs can_bus_process_rx() so it can block until RX arrives. */
+ * the task that runs can_bus_process_rx() so it can block until RX arrives.
+ * That task is the telemetry thread (telemetry.c); without it there is no
+ * waiter, so the hook does nothing. */
+#if defined(TELEMETRY_ENABLED) || defined(FAKESTATION)
 void can_bus_rx_ready_isr(void);
+#else
+static inline void can_bus_rx_ready_isr(void) {}
+#endif
 
 /*
  * Subscribe a callback to RX events (FIFO1).

@@ -9,12 +9,25 @@ on:
 
 jobs:
   build:
+    name: build (${{ matrix.preset }})
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every CMake configure preset that targets the board. Each job builds
+        # the plain preset (ENABLE_TELEMETRY=OFF) and the build.py image of the
+        # same type (Release: telemetry on, the flight image; Debug: telemetry
+        # forced off), so neither configuration can break unnoticed.
+        include:
+          - preset: Debug
+            type: debug
+          - preset: Release
+            type: release
     env:
-      BUILD_TYPE: ${{ startsWith(github.ref, 'refs/tags/v') && 'release' || 'debug' }}
-      BUILD_DIR: ${{ startsWith(github.ref, 'refs/tags/v') && 'build/Release_Script' || 'build/Debug_Script' }}
+      BUILD_TYPE: ${{ matrix.type }}
+      BUILD_DIR: build/${{ matrix.preset }}_Script
       CUBE_VER: "1.19.0"
       CUBE_BUILD: "25876_20250729_1159"
       CUBE_FILE: "st-stm32cubeclt_1.19.0_25876_20250729_1159_amd64.deb_bundle.sh"
@@ -40,9 +53,9 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cache/ccache
-          key: ccache-${{ runner.os }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake', '**/*.c', '**/*.cpp', '**/*.h', '**/*.hpp') }}
+          key: ccache-${{ runner.os }}-${{ matrix.preset }}-${{ hashFiles('**/CMakeLists.txt', '**/*.cmake', '**/*.c', '**/*.cpp', '**/*.h', '**/*.hpp') }}
           restore-keys: |
-            ccache-${{ runner.os }}-
+            ccache-${{ runner.os }}-${{ matrix.preset }}-
 
       - name: Restore Rust caches
         uses: actions/cache@v4
@@ -134,8 +147,16 @@ jobs:
           ccache --zero-stats || true
           ccache --show-config || true
 
-      - name: Build (Build the project)
-        run: ./build_"$BUILD_TYPE".py
+      - name: Add the Rust firmware target
+        run: rustup target add thumbv8m.main-none-eabihf
+
+      - name: Build the CMake preset
+        run: |
+          cmake --preset "${{ matrix.preset }}"
+          cmake --build --preset "${{ matrix.preset }}"
+
+      - name: Build the firmware image (build.py)
+        run: python3 build.py build --"$BUILD_TYPE" --build-subdir "${{ matrix.preset }}_Script"
 
       - name: Show ccache stats (optional)
         run: ccache --show-stats || true
@@ -164,7 +185,7 @@ jobs:
           path: ${{ env.BUILD_DIR }}/out/*
 
       - name: Create GitHub Release (on tag)
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: startsWith(github.ref, 'refs/tags/v') && matrix.preset == 'Release'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
