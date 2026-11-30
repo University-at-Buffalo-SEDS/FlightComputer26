@@ -23,7 +23,8 @@ class RecoveryLogging(unittest.TestCase):
     def test_fsm_never_stops_the_sd_writer(self):
         self.assertNotIn('sd_conclude', self.eval)
         self.assertEqual([p for p in (ROOT / 'Core/Src').glob('*.c')
-                          if p.name != 'sdpipeline.c' and 'sd_conclude(' in p.read_text()], [])
+                          if p.name not in ('sdpipeline.c', 'sdpipeline_off.c')
+                          and 'sd_conclude(' in p.read_text()], [])
 
     def test_landed_and_recovery_do_not_sleep_the_sensor_thread(self):
         # Descent evaluation runs in the estimator (evaluation thread); the

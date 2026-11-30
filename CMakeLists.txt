@@ -60,6 +60,15 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
+# The SD pipeline needs the on-board logger (ONBOARD_SD, defined below; the
+# build script always passes it). Without it, a stub keeps the producers'
+# entry points and health counters.
+if(DEFINED ONBOARD_SD AND NOT ONBOARD_SD)
+    set(FC_SD_PIPELINE_SOURCE ${CMAKE_SOURCE_DIR}/Core/Src/sdpipeline_off.c)
+else()
+    set(FC_SD_PIPELINE_SOURCE ${CMAKE_SOURCE_DIR}/Core/Src/sdpipeline.c)
+endif()
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
@@ -91,7 +100,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Core/Src/flight_state_cache.c
     ${CMAKE_SOURCE_DIR}/Core/Src/persistent_store.c
     ${CMAKE_SOURCE_DIR}/Core/Src/board_commissioning.c
-    ${CMAKE_SOURCE_DIR}/Core/Src/sdpipeline.c
+    ${FC_SD_PIPELINE_SOURCE}
 
     ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_atan2_f32.c
     ${CMAKE_SOURCE_DIR}/Drivers/CMSIS/DSP/Source/FastMathFunctions/arm_cos_f32.c
