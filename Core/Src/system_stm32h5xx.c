@@ -144,8 +144,8 @@
      Internal SRAM. */
 /* #define VECT_TAB_SRAM */
 #if !defined(VECT_TAB_OFFSET)
-#define VECT_TAB_OFFSET  0x2200U /*!< Vector Table base offset field.
-                                   This value must be a multiple of 0x200. */
+#define VECT_TAB_OFFSET  0x4400U /*!< Vector Table base offset field.
+                                   The 149-entry table needs a multiple of 0x400. */
 #endif
 /******************************************************************************/
 

@@ -134,6 +134,11 @@ target_link_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE -flto)
 
 set(LAUNCHCORE_APP_VERSION "1.0.0" CACHE STRING
     "Version stored in the packaged LaunchCore application image")
+# The image header fills the slot up to the vector table. VTOR needs the table
+# aligned to its size rounded up to a power of two (0x400 for the H523's 149
+# entries).
+math(EXPR _launchcore_app_header_size
+    "${LAUNCHCORE_APP_VECTOR_TABLE} - ${LAUNCHCORE_APP_SLOT_BASE}" OUTPUT_FORMAT HEXADECIMAL)
 set(_app_bin "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin")
 set(_app_image "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.launchcore.img")
 set(_bootloader_bin "${CMAKE_CURRENT_BINARY_DIR}/${LAUNCHCORE_BOOTLOADER_TARGET}.bin")
@@ -146,7 +151,7 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
             --output "${_app_image}"
             --slot-base "${LAUNCHCORE_APP_SLOT_BASE}"
             --vector-table "${LAUNCHCORE_APP_VECTOR_TABLE}"
-            --header-size 0x200
+            --header-size "${_launchcore_app_header_size}"
             --version "${LAUNCHCORE_APP_VERSION}"
             --xip
     VERBATIM

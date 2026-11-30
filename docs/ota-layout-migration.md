@@ -11,12 +11,20 @@ the new application alone onto the old layout.
 
 | Region | Address | Size |
 |---|---|---|
-| Bootloader | `0x08000000` | 8 KiB |
-| Application header | `0x08002000` | 512 B |
-| Application vectors/code | `0x08002200` | 463.5 KiB |
+| Bootloader | `0x08000000` | 16 KiB |
+| Application header | `0x08004000` | 1 KiB |
+| Application vectors/code | `0x08004400` | 455 KiB |
 | Delta staging | `0x08076000` | 8 KiB |
 | Metadata copies | `0x08078000`, `0x0807A000` | 8 KiB each |
 | Persistent settings (unchanged) | `0x0807C000` | 16 KiB |
+
+The bootloader partition grew from 8 KiB to 16 KiB when LaunchCore added
+fail-closed SHA-256 and slot checks (the bootloader no longer fits 8 KiB), and
+the image header grew from 512 B to 1 KiB so the H523's 149-entry vector table
+meets the VTOR alignment (0x400). Slot A moved from `0x08002000` to
+`0x08004000` and shrank by 8 KiB; delta staging, metadata and persistent
+settings did not move. Like every layout change this needs one wired
+factory-image flash.
 
 Build the factory image with `python3 build.py build --release --allocator tlsf --packet-store compact`;
 use `python3 build.py flash --release --allocator tlsf --packet-store compact` for a wired flash.
