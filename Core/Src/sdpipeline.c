@@ -765,7 +765,11 @@ static void dl_hash_step(void)
     if (dl_hash.pos < dl_hash.size) { sd_pipeline_wake(); return; }
     ans[2] = dl_hash.growing ? SD_XFER_ANSWER_GROWING : 0U;
     sd_file_put_u32(ans + 3, dl_hash.size);
-    launchcore_sha256_final(sha, ans + 7);
+    /* A failed digest is never reported as the file's hash. */
+    if (!launchcore_sha256_final(sha, ans + 7)) {
+        ans[1] = SD_FILE_STATUS_IO_ERROR;
+        ++g_sd_dl_errors;
+    }
     sd_file_stream_answer(dl_hash.ticket, ans, sizeof ans);
     dl_hash.active = false;
 }

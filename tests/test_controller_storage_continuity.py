@@ -105,6 +105,6 @@ static void controller_probe(SedsRouter*r,const char*kind){
   assert old in text;text=text.replace(old,old+'\n'+marker_fault,1)
   names=['board_recovery_wire.c','board_recovery_boot.c','board_recovery_transport.c','flight_state_cache.c','persistent_store.c','board_commissioning.c']
   with tempfile.TemporaryDirectory()as tmp:
-   d=Path(tmp);p=d/'owner.c';p.write_text(text);exe=d/'owner';cmd=['cc','-DEXPECTED_CAP=32','-DTELEMETRY_ENABLED=1','-std=c17','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=address,undefined','-I'+str(fixture),'-I'+str(ROOT/'Core/Inc'),'-I'+str(ROOT/'Core/Src'),'-I'+str(sdk/'C-Headers'),'-I'+str(lc/'bootloader/include'),*[str(ROOT/'Core/Src'/x)for x in names],str(ROOT/'Bootloader/storage_dispatch.c'),str(lc/'bootloader/src/persist.c'),str(lc/'bootloader/src/crc32.c'),str(p),'-o',str(exe)];subprocess.run(cmd,check=True)
+   d=Path(tmp);p=d/'owner.c';p.write_text(text);exe=d/'owner';cmd=['cc','-DEXPECTED_CAP=32','-DTELEMETRY_ENABLED=1','-std=c17','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-fsanitize=address,undefined','-I'+str(fixture),'-I'+str(ROOT/'Core/Inc'),'-I'+str(ROOT/'Core/Src'),'-I'+str(sdk/'C-Headers'),'-I'+str(lc/'bootloader/include'),*[str(ROOT/'Core/Src'/x)for x in names],str(lc / 'bootloader/src/storage.c'),str(lc/'bootloader/src/persist.c'),str(lc/'bootloader/src/crc32.c'),str(p),'-o',str(exe)];subprocess.run(cmd,check=True)
    for case in ['RRLS','GS','marker_failure']:
     with self.subTest(case=case):subprocess.run([str(exe),case],check=True)

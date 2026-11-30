@@ -401,8 +401,10 @@ set(LAUNCHCORE_FLASH_SOURCES
     "${CMAKE_SOURCE_DIR}/Drivers/STM32H5xx_HAL_Driver/Src/stm32h5xx_hal_flash.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32H5xx_HAL_Driver/Src/stm32h5xx_hal_flash_ex.c"
     "${CMAKE_SOURCE_DIR}/Drivers/STM32H5xx_HAL_Driver/Src/stm32h5xx_hal_hash.c")
-set(LAUNCHCORE_HARDWARE_SHA256_SOURCE
-    "${CMAKE_SOURCE_DIR}/Bootloader/sha256_hardware.c")
+# The bootloader hashes images with LaunchCore's STM32 HASH-peripheral SHA-256
+# (sha256_stm32_hal.c) instead of the software sha256.c. It is single-threaded,
+# so the backend's default no-op lock hooks apply.
+set(LAUNCHCORE_HARDWARE_SHA256 ON)
 # The H523 vector table has 149 entries; VTOR needs it 0x400-aligned, so the
 # LaunchCore image header is 0x400 bytes.
 set(LAUNCHCORE_APP_SLOT_BASE 0x08004000)

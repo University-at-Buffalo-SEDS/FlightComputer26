@@ -17,7 +17,7 @@ endforeach()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG e2eea7d94245168dc63d31e160f4cb7bdc7688c3
+    GIT_TAG a2f9369188b76af0461cba7fe820d12412ed567c
     GIT_SHALLOW FALSE
 )
 FetchContent_GetProperties(sedslaunchcore)
@@ -27,6 +27,9 @@ endif()
 include("${CMAKE_SOURCE_DIR}/cmake/launchcore_strict_api.cmake")
 launchcore_require_strict_api("${sedslaunchcore_SOURCE_DIR}")
 include("${sedslaunchcore_SOURCE_DIR}/cmake/launchcore_stm32.cmake")
+if(LAUNCHCORE_HARDWARE_SHA256)
+    set(LAUNCHCORE_HARDWARE_SHA256_SOURCE "${LAUNCHCORE_SHA256_STM32_HAL_SOURCE}")
+endif()
 
 # Application-side persistent settings use LaunchCore's board storage layout.
 # Keep these sources in the application as well as the bootloader so the
@@ -39,7 +42,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/confirm_boot.c"
     "${sedslaunchcore_SOURCE_DIR}/update_lib/src/update_status.c"
     "${CMAKE_SOURCE_DIR}/Core/Src/launchcore_delta_format.c"
-    "${CMAKE_SOURCE_DIR}/Bootloader/storage_dispatch.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
 )
 if(ENABLE_TELEMETRY)
@@ -100,7 +103,7 @@ add_executable(${LAUNCHCORE_BOOTLOADER_TARGET}
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/main.c"
     "${sedslaunchcore_SOURCE_DIR}/bootloader/src/boot_jump.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/platform.c"
-    "${CMAKE_SOURCE_DIR}/Bootloader/storage_dispatch.c"
+    "${sedslaunchcore_SOURCE_DIR}/bootloader/src/storage.c"
     "${CMAKE_SOURCE_DIR}/Bootloader/storage_internal_flash.c"
     ${LAUNCHCORE_HARDWARE_SHA256_SOURCE}
     "${LAUNCHCORE_SYSTEM_SOURCE}"
@@ -136,7 +139,7 @@ set(LAUNCHCORE_APP_VERSION "1.0.0" CACHE STRING
     "Version stored in the packaged LaunchCore application image")
 # The image header fills the slot up to the vector table. VTOR needs the table
 # aligned to its size rounded up to a power of two (0x400 for the H523's 149
-# entries).
+# entries); mkimage fails the build if the layout ever breaks that.
 math(EXPR _launchcore_app_header_size
     "${LAUNCHCORE_APP_VECTOR_TABLE} - ${LAUNCHCORE_APP_SLOT_BASE}" OUTPUT_FORMAT HEXADECIMAL)
 set(_app_bin "${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_PROJECT_NAME}.bin")
@@ -152,6 +155,7 @@ add_custom_command(TARGET ${CMAKE_PROJECT_NAME} POST_BUILD
             --slot-base "${LAUNCHCORE_APP_SLOT_BASE}"
             --vector-table "${LAUNCHCORE_APP_VECTOR_TABLE}"
             --header-size "${_launchcore_app_header_size}"
+            --check-vectors error
             --version "${LAUNCHCORE_APP_VERSION}"
             --xip
     VERBATIM

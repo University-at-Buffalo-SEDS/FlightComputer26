@@ -150,7 +150,7 @@ class StationTimeSteps(unittest.TestCase):
                         '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined',
                         '-I' + str(fixture), '-I' + str(ROOT / 'Core/Inc'), '-I' + str(ROOT / 'Core/Src'),
                         '-I' + str(sdk / 'C-Headers'), '-I' + str(lc / 'bootloader/include'),
-                        *[str(ROOT / 'Core/Src' / n) for n in names], str(ROOT / 'Bootloader/storage_dispatch.c'),
+                        *[str(ROOT / 'Core/Src' / n) for n in names], str(lc / 'bootloader/src/storage.c'),
                         str(lc / 'bootloader/src/persist.c'), str(lc / 'bootloader/src/crc32.c'),
                         str(p / 'steps.c'), '-o', str(cls.exe)], check=True)
 

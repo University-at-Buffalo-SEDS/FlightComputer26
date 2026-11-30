@@ -65,7 +65,7 @@ class FlightOtaTests(unittest.TestCase):
                 "-I", str(ROOT / "Bootloader"), "-I", str(core / "bootloader/include"),
                 "-I", str(core / "update_lib/include"),
                 str(ROOT / "tests/ota_install_test.c"),
-                str(ROOT / "Bootloader/storage_dispatch.c"),
+                str(core / "bootloader/src/storage.c"),
                 *map(str, sources), "-o", str(exe)], check=True)
             subprocess.run([str(exe), str(temp / "base.img"),
                             str(temp / "update.seds"), str(temp / "target.img")], check=True)
