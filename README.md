@@ -17,7 +17,7 @@ level-1 calls never reach. Together they save about 17 KB; frames are
 identical and level-1 compress/decompress time is within 2%. SDKs before
 SEDSnet 6.0.2 ignore both settings.
 
-CMake fetches rolling SEDSNet `main` and SEDS LaunchCore v1.0.0 without submodules.
+CMake fetches rolling SEDSNet `main` and SEDS LaunchCore 3.0 (pinned commit) without submodules.
 LaunchCore generates linker scripts from `Bootloader/board_config.h`, packages
 the application, and owns OTA and persistent-storage formats. The underglow,
 startup-buzzer, and flight-state managed variables are restored from persistent
@@ -26,6 +26,13 @@ authoritative network value arrives; underglow and buzzer are written only once
 a value has settled for 30 s, so toggling them never wears the store. The buzzer record also retains the authoritative packet
 timestamp so a reliable update left in flight before a reset cannot roll the
 restored state back after reboot; legacy one-byte records remain readable.
+
+The bootloader is a LaunchCore 3.0 signing bootloader in the unchanged 16 KiB
+region (compact Ed25519 verifier, HASH peripheral and CRC unit): it runs only
+images signed with the team key (`keys/seds-signing.pub`), so `./build.py
+build` signs the image and asks for the key passphrase; `--no-sign` (legacy
+token `nosign`) builds a bench bootloader instead. See
+[docs/launchcore-security.md](docs/launchcore-security.md).
 
 ## Build and flash
 
