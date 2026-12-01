@@ -29,6 +29,13 @@ OPTIONS: (option not specified -> opposite is true)
         ota             Build a delta .seds from the previous package when it
                         fits; otherwise emit a full image for wired recovery.`
 
+        nosign          Bench build: no-sign LaunchCore bootloader and an
+                        unsigned image (the bootloader also runs signed
+                        flight images). Default: signing bootloader trusting
+                        keys/seds-signing.pub; the image is signed with the
+                        team key file (passphrase prompt, OS password store,
+                        or LAUNCHCORE_KEY_PASSPHRASE_FD/_FILE).
+
         stlink          Open STLink connection and exit.
                         Prereq: Debug.
 
@@ -93,6 +100,9 @@ import shutil
 import subprocess
 import importlib.util
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "cmake"))
+import launchcore_signing  # noqa: E402  (cmake/launchcore_signing.py)
 
 
 # Defaults
@@ -183,6 +193,7 @@ ALL_OPTIONS     = { "no-watchdog", "allocator-tlsf", "packet-store-compact", "se
                         "bootloader",
                         "firmware",
                         "ota",
+                        "nosign",
                 }
 
 # Repo constants
@@ -192,7 +203,7 @@ FIRMWARE_NAME   = "FlightComputer26"
 BIN             = "FlightComputer26.bin"
 ELF             = "FlightComputer26.elf"
 FC_ADDR         = "0x08000000"
-APP_ADDR        = "0x08004000"
+APP_ADDR        = "0x08004000"  # BOARD_SLOT_A_BASE (Bootloader/board_config.h)
 DEBUG_HOST      = "127.0.0.1"
 DEBUG_PORT      = 4242
 STM32_PROG_CLI  = "STM32_Programmer_CLI"
@@ -284,8 +295,20 @@ def detect_ota_layout() -> tuple[str, int]:
         return "recovery", 0
 
 
+def signing_plan(options: dict) -> "launchcore_signing.SigningPlan":
+        """LaunchCore signing for this build (cmake/launchcore_signing.py).
+        Read at build time: `test --all` sets SEDS_FIRMWARE_SIM_TEST late."""
+        args = options.get("signing-args") or argparse.Namespace(no_sign=options.get("nosign", False))
+        try:
+                return launchcore_signing.plan_from_args(args)
+        except ValueError as error:
+                sys.exit(str(error))
+
+
 def configure(buildir: Path, preset: str, options: dict):
         buildir.mkdir(parents=True, exist_ok=True)
+        signing = signing_plan(options)
+        print(f"LaunchCore signing: {signing.describe()}")
 
         # Defaults for IREC 2026 (except compilation flags)
         # Debug preset will forcefully disable telemetry
@@ -391,6 +414,7 @@ def configure(buildir: Path, preset: str, options: dict):
                 # Always explicit: a ground-test configure must never leave a
                 # cached ON behind for a later flight build in the same folder.
                 "-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") else "OFF"),
+                *signing.cmake_args(PROJECT),
                 "-S", str(PROJECT),
                 "-B", str(buildir),
                 "-G", options.get("generator") or "Ninja",
@@ -436,7 +460,33 @@ def _cache_value(cache: Path, key: str) -> str | None:
     return None
 
 
-def select_artifact(buildir: Path, image: str) -> tuple[Path, str]:
+def launchcore_source_dir(buildir: Path) -> Path:
+        configured = _cache_value(buildir / "CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE")
+        return Path(configured) if configured else buildir / "_deps" / "sedslaunchcore-src"
+
+
+def sign_application_image(buildir: Path, options: dict, factory: bool = False) -> bool:
+        """Sign the packaged image for the configured bootloader (no-op for nosign);
+        with factory=True also rebuild the factory image until it holds the
+        signed image (only mkfactory runs again, unless the build relinks)."""
+        image = buildir / f"{FIRMWARE_NAME}.launchcore.img"
+        try:
+                return launchcore_signing.sign_and_package(
+                        lambda _kind, message: print(message), signing_plan(options), PROJECT,
+                        buildir, launchcore_source_dir(buildir), image,
+                        rebuild_factory=(lambda: build(buildir, "factory-image")) if factory else None,
+                        factory=buildir / f"{FIRMWARE_NAME}.factory.bin",
+                        slot_offset=board_macro_optional("SLOT_A_BASE") - board_macro_optional("INTERNAL_FLASH_BASE"))
+        except subprocess.CalledProcessError as error:
+                sys.exit(f"Signing {image.name} failed (exit {error.returncode}). Give the team key "
+                         "passphrase at the prompt, with --passphrase-fd/--passphrase-file, or remember "
+                         "it with LaunchCore's tools/launchcore_keys.py remember; bench builds can use "
+                         "--no-sign (legacy token: nosign).")
+        except RuntimeError as error:
+                sys.exit(str(error))
+
+
+def select_artifact(buildir: Path, image: str, options: dict | None = None) -> tuple[Path, str]:
         ota_layout, ota_secondary_size = detect_ota_layout()
         automatic_base = None
         if image == "ota" and ota_layout == "delta":
@@ -451,6 +501,10 @@ def select_artifact(buildir: Path, image: str) -> tuple[Path, str]:
                 "ota": FIRMWARE_NAME,
         }[image]
         build(buildir, target)
+        if image != "bootloader":
+                # The factory image embeds the packaged application: it is
+                # rebuilt from the signed image.
+                sign_application_image(buildir, options or {}, factory=image == "factory")
         if image == "factory":
                 path, address = buildir / f"{FIRMWARE_NAME}.factory.bin", FC_ADDR
         elif image in ("firmware", "ota"):
@@ -463,11 +517,7 @@ def select_artifact(buildir: Path, image: str) -> tuple[Path, str]:
         if image == "ota":
                 ota_path = buildir / f"{FIRMWARE_NAME}.seds"
                 if automatic_base is not None:
-                        configured_launchcore = _cache_value(
-                            buildir / "CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE"
-                        )
-                        launchcore_source = (Path(configured_launchcore) if configured_launchcore else
-                                             buildir / "_deps" / "sedslaunchcore-src")
+                        launchcore_source = launchcore_source_dir(buildir)
                         delta_tool = launchcore_source / "tools" / "mkdelta.py"
                         erase_size = board_macro_optional("FLASH_ERASE_SIZE")
                         slot_size = board_macro_optional("SLOT_A_SIZE")
@@ -823,7 +873,7 @@ def run_tests(argv: list[str], *, build_args: argparse.Namespace | None = None) 
                         # defaults of a fresh legacy child invocation.
                         _, options = cli_build_options(build_args)
                         configure(buildir, preset, options)
-                        select_artifact(buildir, image)
+                        select_artifact(buildir, image, options)
         run_test_stage(
                 results, "Factory firmware build",
                 lambda: build_test_image("factory"),
@@ -915,6 +965,7 @@ def make_parser() -> argparse.ArgumentParser:
         watchdog.add_argument("--no-watchdog", dest="watchdog", action="store_false", help="Disable the hardware watchdog for diagnostics.")
         p.add_argument("--image", choices=("factory","firmware","bootloader","ota"), default="factory", help="Build artifact (default: matching bootloader and application factory image).")
         p.add_argument("--ota", action="store_true", help="Shortcut for --image ota; use the previous build as baseline.")
+        launchcore_signing.add_arguments(p)
         for key,(flag,help_text) in FLAG_HELP.items():
             aliases = ["--"+flag]
             if flag != key: aliases.append("--"+key)
@@ -940,6 +991,8 @@ def cli_build_options(args):
     options["toolchain"] = args.toolchain
     options["generator"] = args.generator
     options["keep-settings"] = getattr(args, "keep_settings", False)
+    options["signing-args"] = args
+    options["nosign"] = bool(getattr(args, "no_sign", False))
     if args.cmd == "flash":
         key = {"stm32prog-cli":"flash-st","dfu":"flash-dfu","st-flash":"flash-stlink"}[args.method]
         options[key] = True
@@ -969,7 +1022,7 @@ def main() -> None:
         return
     configure(buildir, preset, options)
     if options["configure"]: return
-    executable, address = select_artifact(buildir, options["image"])
+    executable, address = select_artifact(buildir, options["image"], options)
     if options["asm"] and options["image"] != "bootloader": asmgen(buildir)
     if options["flash-dfu"] or options["flash-st"] or options["flash-stlink"]:
         flash(executable, address, options, buildir)

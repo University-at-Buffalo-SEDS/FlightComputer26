@@ -275,7 +275,8 @@ class OtaBuildScriptTests(unittest.TestCase):
                     b"packaged-launchcore-image"
                 )
 
-            with mock.patch.object(build, "build", side_effect=fake_build):
+            with mock.patch.object(build, "build", side_effect=fake_build), \
+                 mock.patch.object(build, "sign_application_image", return_value=False):
                 artifact, address = build.select_artifact(build_dir, "ota")
 
             self.assertEqual(artifact.suffix, ".seds")
@@ -306,6 +307,7 @@ class OtaBuildScriptTests(unittest.TestCase):
             with mock.patch.object(build, "detect_ota_layout", return_value=("delta", 0x2000)), \
                  mock.patch.object(build, "board_macro_optional", side_effect=lambda key: {"FLASH_ERASE_SIZE": 0x800, "SLOT_A_SIZE": 0x74000}[key]), \
                  mock.patch.object(build, "build", side_effect=configured_build), \
+                 mock.patch.object(build, "sign_application_image", return_value=False), \
                  mock.patch.object(build.subprocess, "run", side_effect=delta) as called:
                 artifact, address = build.select_artifact(build_dir, "ota")
             self.assertEqual(called.call_count, 1)
@@ -366,7 +368,12 @@ class OtaBuildScriptTests(unittest.TestCase):
                 self.assertIn("-DSEDSNET_GIT_REF=dev", command)
                 self.assertIn("-DEXTERNAL_GPS=OFF", command)
                 self.assertEqual(command[command.index("-B") + 1], str(root / "build/Selected_Test"))
-            self.assertEqual(artifact.call_args_list, [mock.call(root / "build/Selected_Test", "factory"), mock.call(root / "build/Selected_Test", "ota")])
+            self.assertEqual([call.args[:2] for call in artifact.call_args_list],
+                             [(root / "build/Selected_Test", "factory"), (root / "build/Selected_Test", "ota")])
+            for command in commands:
+                # Simulator qualification signs with a throwaway key, never the team key.
+                self.assertIn("-DLAUNCHCORE_SIGNING=ON", command)
+                self.assertIn("-DLAUNCHCORE_SIGNING_TEST_KEY=ON", command)
             for stage in [standalone, memory, disconnected, network]:
                 self.assertEqual(stage.call_count, 1)
                 self.assertEqual(stage.call_args.args[1:], (root, "stm32h5", "Selected_Test"))
