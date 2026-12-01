@@ -131,6 +131,7 @@
       {"name": "fdcan_last_state", "symbol": "g_fdcan_last_state"},
       {"name": "telemetry_link_backpressure", "symbol": "g_telemetry_link_backpressure"},
       {"name": "queue_errors", "symbol": "g_telemetry_queue_errors", "maximum": 0},
+      {"name": "last_queue_result", "symbol": "g_telemetry_last_queue_result"},
       {"name": "discovery_poll_errors", "symbol": "g_telemetry_discovery_poll_errors"},
       {"name": "timesync_poll_errors", "symbol": "g_telemetry_timesync_poll_errors"},
       {"name": "allocations", "symbol": "g_telemetry_alloc_count"},
