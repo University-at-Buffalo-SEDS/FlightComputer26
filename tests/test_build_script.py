@@ -214,25 +214,30 @@ class OtaBuildScriptTests(unittest.TestCase):
 
     def test_dfu_flash_leaves_rom_bootloader_after_download(self):
         image = Path("FlightComputer26.factory.bin")
-        # The store erase (test_factory_flash_settings) is a separate download.
+        # The metadata (and store) erase blocks are separate downloads first
+        # (test_factory_flash_settings); only the last one leaves DFU.
         options = {"flash-dfu": True, "flash-st": False, "flash-stlink": False, "keep-settings": True}
         dfu_output = ("Download [=========================] 100%\r"
                       "File downloaded successfully\nSubmitting leave request...\n"
                       "dfu-util: Error during download get_status\n")
-        process = mock.Mock(stdout=io.BytesIO(dfu_output.encode("utf-8")))
-        process.wait.return_value = 74
+
+        def process(*_args, **_kwargs):
+            started = mock.Mock(stdout=io.BytesIO(dfu_output.encode("utf-8")))
+            started.wait.return_value = 74
+            return started
+
         visible_output = io.StringIO()
-        with mock.patch.object(Path, "exists", return_value=True):
-            with mock.patch.object(build, "require_tool", return_value="dfu-util"):
-                with mock.patch.object(build.subprocess, "Popen", return_value=process) as popen:
-                    with contextlib.redirect_stdout(visible_output):
-                        build.flash(image, "0x08000000", options)
-        command = popen.call_args.args[0]
-        self.assertEqual(command[4], "0x08000000:leave")
-        self.assertEqual(
-            visible_output.getvalue().split("\n", 1)[1],  # after the kept-settings notice
-            dfu_output.replace("dfu-util: Error during download get_status\n", ""),
-        )
+        with tempfile.TemporaryDirectory() as directory, \
+                mock.patch.object(Path, "exists", return_value=True), \
+                mock.patch.object(build, "require_tool", return_value="dfu-util"), \
+                mock.patch.object(build.subprocess, "Popen", side_effect=process) as popen, \
+                contextlib.redirect_stdout(visible_output):
+            build.flash(image, "0x08000000", options, Path(directory))
+        commands = [call.args[0] for call in popen.call_args_list]
+        self.assertEqual([command[4] for command in commands], ["0x8078000", "0x08000000:leave"])
+        self.assertTrue(commands[0][6].endswith("factory-erase-08078000.bin"))
+        self.assertTrue(visible_output.getvalue().endswith(
+            dfu_output.replace("dfu-util: Error during download get_status\n", "")))
 
     def test_ota_option_is_available(self):
         _preset, options = build.parse(["release", "ota"])

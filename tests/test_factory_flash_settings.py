@@ -1,4 +1,10 @@
-"""A wired factory flash erases the persistent store unless asked to keep it.
+"""A wired factory flash erases both LaunchCore metadata pages, and the
+persistent store unless asked to keep it.
+
+Metadata (DAQ, 2026-11-30): the factory image's sequence-1 record in metadata0
+lost to an older record left in metadata1, which named an image no longer in
+the slot. Both metadata pages are erased on every factory flash; an
+application-only flash erases neither (the bootloader adopts the new image).
 
 The factory image ends before the LaunchCore store (0x0807C000), so a reflash
 used to keep whatever the part held, including a store left mid-write or bytes
@@ -19,6 +25,8 @@ import build  # noqa: E402
 
 PERSIST_BASE = 0x0807C000
 PERSIST_SIZE = 0x4000
+METADATA0_BASE = 0x08078000  # metadata0, metadata1 and the store are adjacent
+METADATA_SIZE = 0x4000
 
 
 class FactoryFlashSettingsTests(unittest.TestCase):
@@ -31,7 +39,7 @@ class FactoryFlashSettingsTests(unittest.TestCase):
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 writes = build.factory_flash_writes(factory, build.FC_ADDR, options, Path(directory))
-            erase = [(path, address) for path, address in writes if int(address, 16) == PERSIST_BASE]
+            erase = [(path, address) for path, address in writes if int(address, 16) == METADATA0_BASE]
             data = erase[0][0].read_bytes() if erase else None
             return writes, erase, data, out.getvalue()
 
@@ -40,18 +48,20 @@ class FactoryFlashSettingsTests(unittest.TestCase):
             with self.subTest(method=method):
                 writes, erase, data, text = self.plan(['flash', '--release', '--method', method])
                 self.assertEqual(len(erase), 1)
-                self.assertEqual(data, b'\xff' * PERSIST_SIZE)
-                self.assertEqual(writes[0][1], hex(PERSIST_BASE), 'erase before the image boots')
+                self.assertEqual(data, b'\xff' * (METADATA_SIZE + PERSIST_SIZE))
+                self.assertEqual(writes[0][1], hex(METADATA0_BASE), 'erase before the image boots')
                 for wiped in ('boot identity', 'recovery floor', 'PENDING Stop hold', 'flight state',
                               'underglow', 'buzzer', '--keep-settings'):
                     self.assertIn(wiped, text)
 
     def test_keep_settings_and_non_factory_images_leave_the_store(self):
-        _, erase, _, text = self.plan(['flash', '--release', '--keep-settings'])
-        self.assertEqual(erase, [])
+        _, erase, data, text = self.plan(['flash', '--release', '--keep-settings'])
+        self.assertEqual(len(erase), 1)
+        self.assertEqual(data, b'\xff' * METADATA_SIZE, 'metadata only: the store is kept')
         self.assertIn('kept', text)
-        _, erase, _, _ = self.plan(['flash', '--release', '--image', 'firmware'])
-        self.assertEqual(erase, [])
+        writes, erase, _, _ = self.plan(['flash', '--release', '--image', 'firmware'])
+        self.assertEqual(erase, [], 'an application-only flash never erases metadata')
+        self.assertEqual(len(writes), 1)
         preset, options = build.parse(['release', 'factory', 'flash-st', 'keep-settings'])
         self.assertTrue(options['keep-settings'])
 
@@ -71,9 +81,34 @@ class FactoryFlashSettingsTests(unittest.TestCase):
                      contextlib.redirect_stdout(io.StringIO()):
                     build.flash(factory, build.FC_ADDR, options, Path(directory))
                 flat = ' '.join(' '.join(c) for c in commands)
+                block = f'factory-erase-{METADATA0_BASE:08x}.bin'
                 with self.subTest(key=key):
-                    self.assertIn('settings-erase.bin', flat)
-                    self.assertTrue(flat.index('settings-erase.bin') < flat.index('f.bin'))
+                    self.assertIn(block, flat)
+                    self.assertTrue(flat.index(block) < flat.index('f.bin'))
+                    if key == 'flash-st':
+                        erase = commands[0][commands[0].index('-e'):commands[0].index('-w')]
+                        self.assertEqual(erase, ['-e', '60', '61', '62', '63'])
+
+
+class LaunchCoreFlashFixesTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[1]
+
+    def test_flash_layout_module_is_launchcores(self):
+        ours = (self.ROOT / 'cmake/launchcore_flash_layout.py').read_bytes()
+        for upstream in sorted(self.ROOT.glob('build/**/_deps/sedslaunchcore-src/tools/launchcore_flash_layout.py')):
+            with self.subTest(upstream=str(upstream)):
+                self.assertEqual(ours, upstream.read_bytes())
+
+    def test_factory_image_covers_both_metadata_pages(self):
+        cmake = (self.ROOT / 'cmake/launchcore_stm32.cmake').read_text()
+        self.assertIn('--metadata1-base "${_launchcore_metadata1_base}"', cmake)
+        self.assertIn('--metadata-size "${_launchcore_metadata_size}"', cmake)
+
+    def test_bootloader_tick_is_a_clock(self):
+        platform = (self.ROOT / 'Bootloader/platform.c').read_text()
+        self.assertIn('launchcore_dwt_init();', platform)
+        self.assertIn('return launchcore_dwt_millis(SystemCoreClock);', platform)
+        self.assertNotIn('tick++', platform)
 
 
 if __name__ == '__main__':

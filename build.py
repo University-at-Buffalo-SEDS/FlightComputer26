@@ -103,6 +103,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / "cmake"))
 import launchcore_signing  # noqa: E402  (cmake/launchcore_signing.py)
+import launchcore_flash_layout  # noqa: E402  (cmake/launchcore_flash_layout.py, LaunchCore's tools copy)
 
 
 # Defaults
@@ -613,26 +614,47 @@ SETTINGS_WIPED = (
 
 
 def factory_flash_writes(path: Path, address: str, options: dict, workdir: Path) -> list[tuple[Path, str]]:
-        """Images to write, in order. A factory flash erases the persistent store
-        first (it lies past the factory image, so a reflash never touched it)
-        unless keep-settings is given."""
+        """Images to write, in order. A factory flash first writes erased (0xFF)
+        blocks over both LaunchCore metadata pages, so the factory image's
+        sequence-1 record cannot lose to an older record left in metadata1
+        (DAQ, 2026-11-30), and over the persistent store (it lies past the
+        factory image, so a reflash never touched it) unless keep-settings is
+        given. Programmers erase every page they write. An application-only
+        flash erases neither: the bootloader adopts a valid new image as a
+        pending trial."""
         writes = [(path, address)]
         if options.get("image", "factory") != "factory":
                 return writes
-        base = board_macro_optional("PERSIST_BASE")
-        size = board_macro_optional("PERSIST_SIZE")
-        if base is None or size is None:
-                return writes
-        if options.get("keep-settings"):
-                print(f"Persistent settings at {hex(base)} kept (--keep-settings).")
-                return writes
-        erase = workdir / "settings-erase.bin"
-        erase.write_bytes(b"\xff" * size)
-        print(f"Factory flash erases the persistent store at {hex(base)} ({size} bytes). Wiped:")
-        for item in SETTINGS_WIPED:
-                print(f"  - {item}")
-        print("Pass --keep-settings (legacy token: keep-settings) to keep them.")
-        return [(erase, hex(base)), *writes]
+        try:
+                layout = launchcore_flash_layout.FlashLayout.from_board(PROJECT)
+        except launchcore_flash_layout.LayoutError as error:
+                sys.exit(str(error))
+        keep = bool(options.get("keep-settings"))
+        regions = layout.factory_erase(erase_persist=not keep)
+        blocks = []
+        for region in regions:
+                block = workdir / f"factory-erase-{region.base:08x}.bin"
+                block.write_bytes(b"\xff" * region.size)
+                blocks.append((block, hex(region.base)))
+                print(f"Factory flash erases {region.describe()}.")
+        if keep:
+                print(f"Persistent settings at {hex(layout.persist_base)} kept (--keep-settings).")
+        else:
+                print(f"The persistent store at {hex(layout.persist_base)} ({layout.persist_size} bytes) is wiped:")
+                for item in SETTINGS_WIPED:
+                        print(f"  - {item}")
+                print("Pass --keep-settings (legacy token: keep-settings) to keep them.")
+        return [*blocks, *writes]
+
+
+def factory_erase_pages(options: dict) -> list[str]:
+        """STM32_Programmer_CLI -e arguments for a factory flash (on top of the
+        erased blocks, so the result never depends on how 0xFF data is written)."""
+        if options.get("image", "factory") != "factory":
+                return []
+        layout = launchcore_flash_layout.FlashLayout.from_board(PROJECT)
+        return launchcore_flash_layout.stm32prog_erase_args(
+                layout.factory_erase(erase_persist=not options.get("keep-settings")))
 
 
 def flash(path: Path, address: str, options: dict, workdir: Path | None = None):
@@ -652,6 +674,7 @@ def flash(path: Path, address: str, options: dict, workdir: Path | None = None):
                 stm32prog = require_tool(STM32_PROG_CLI)
                 verify_stm32_target(stm32prog, "port=SWD mode=UR reset=HWrst")
                 cmd = [ stm32prog, "-c", "port=SWD", "mode=UR", "reset=HWrst"]
+                cmd += factory_erase_pages(options)
                 for image, at in writes:
                         cmd += ["-w", str(image), at]
                 run(cmd + ["-v", "-rst"])
