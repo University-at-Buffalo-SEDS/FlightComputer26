@@ -478,8 +478,8 @@ def sign_application_image(buildir: Path, options: dict, factory: bool = False) 
                         factory=buildir / f"{FIRMWARE_NAME}.factory.bin",
                         slot_offset=board_macro_optional("SLOT_A_BASE") - board_macro_optional("INTERNAL_FLASH_BASE"))
         except subprocess.CalledProcessError as error:
-                sys.exit(f"Signing {image.name} failed (exit {error.returncode}). Give the team key "
-                         "passphrase at the prompt, with --passphrase-fd/--passphrase-file, or remember "
+                sys.exit(f"Signing {image.name} failed (exit {error.returncode}); the signing tool's message above says why. "
+                         "If it was the passphrase: give the team key passphrase at the prompt, with --passphrase-fd/--passphrase-file, or remember "
                          "it with LaunchCore's tools/launchcore_keys.py remember; bench builds can use "
                          "--no-sign (legacy token: nosign).")
         except RuntimeError as error:
