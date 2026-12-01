@@ -22,6 +22,7 @@
 #include "fc_monitor_bench.h"
 #include "ground_test.h"
 #include "thread_comm.h"
+#include "baro_reference.h"
 #include <string.h>
 
 #define id "DI "
@@ -268,6 +269,11 @@ watch_for_gps_packets(fu32 conf, fu32 *acc, fu32 *ctr)
     }
 
     rfboard.rail = meas.gps;
+
+    /* The barometer's GPS anchor, on the pad only (baro_reference.h). */
+    if (baro_ref_gps(meas.gps.sea, now_ms(),
+                     current() < Launch && !(conf & option(Launch_Requested))))
+      log_metric(id "baro zero GPS alt dm", (fi32)(baro_gps.alt * 10.0f), true);
 
     if (++*ctr % 61 == 0 /* Golang! */)
     {

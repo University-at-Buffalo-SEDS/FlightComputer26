@@ -300,7 +300,7 @@ the contiguous `measm` struct: ax ay az (m/s^2), gx gy gz (deg/s).
 | Source | `GPS_DATA` (lat, lon, alt MSL; 3 x f32) from the GPS/RF board over CAN; rate set by the sender |
 | Validation | before Launch within `MIN/MAX_LAT/LON` (launch site +-1 deg); after a Launch request within `GPS_TOLER` 1.41 deg (`validate_coords`) |
 | Health | gap > `GPS_DELAY_MS` 200 ms counts a delay; 40 delays or 40 malformed packets (`GPS_MAX_DELAYS`, `GPS_MAX_MALFORM`) switch to barometer-only vigilant mode |
-| Pad use | each fix becomes the rail reference; a move > `GPS_RAIL_TOLER` 0.05 deg logs "new GPS reference" (ordered message) |
+| Pad use | each fix becomes the rail reference; a move > `GPS_RAIL_TOLER` 0.05 deg logs "new GPS reference" (ordered message). Before Launch (and before a Launch request) its altitude also anchors the barometer ground reference (6.9) |
 | Descent use | DKF measurement `|lat - rail|`, `|lon - rail|` in degrees (`to_relative_coords`) |
 | SD | not logged; only the ordered message above and an SD-only "GPS interval" metric every 61 fixes |
 | Network | the FC publishes `GPS_DATA` only in Recovery (`report_lowpass_gps`): DKF relative lat/lon and `sea - LAUNCH_SITE_SEA`, limited to 200 ms |
@@ -399,10 +399,27 @@ The altitude zero is a tracked pad pressure (`baro_reference.h/.c`):
   ring of 8 x 250 ms).
 - Altitude uses the hypsometric form with ISA temperature at the pad's
   pressure altitude (`baro_agl`).
+- GPS anchor (`baro_ref_gps`, from each fresh pad fix in the distribution
+  task): after every (re)zero it learns the GPS altitude of the reference
+  level (GPS MSL at 0 AGL, not 0) once `BARO_GPS_LEARN_MS` 60 s of fixes
+  agree within `BARO_GPS_GATE_M` 12 m with no gap over 5 s, and logs it
+  ("DI baro zero GPS alt dm", ordered message). Then, for each fix within
+  12 m of it: while the IMU tracker above is tracking (still), the anchor
+  follows with `BARO_GPS_TAU_MS` 300 s; otherwise (handling, wind on the
+  rail, fill vibration, no IMU) the reference follows GPS so the barometric
+  AGL tracks GPS AGL, with 300 s, at most `BARO_GPS_SLEW_PA_S` 0.15 Pa/s
+  and `BARO_GPS_MAX_PA` 1000 Pa in all per zero. Fixes outside the gate are
+  ignored; 60 s with none inside relearns the anchor from the held
+  reference. No fix: no correction. Launch, a Launch request or a frozen
+  reference stops it; the freeze keeps the last reference. `GPS_DATA`
+  carries no fix type, satellite count or accuracy (the RF board sends it
+  only with a GGA fix), so the learning window and the gate stand in for
+  them. The anchor is runtime only: a watchdog resume relearns it.
 
 The reference itself is not written to SD. It reaches the GS only in
 `BOARD_HEALTH` word 15 bits 18..31: mode (none, tracking, paused, frozen) and
-the shift from the boot reference in Pa, saturating at +-2047. A freeze is
+the shift from the boot reference in Pa, saturating at +-2047 (GPS
+corrections included). A freeze is
 reported at once (`board_health.c`). Offline, the reference can be recovered
 from the `barometer_sample` raw codes and the logged altitude.
 

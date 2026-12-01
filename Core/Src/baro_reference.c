@@ -17,7 +17,10 @@ static struct {
   uint32_t accel_ms, gyro_ms, press_ms, ring_ms;
   uint32_t calm_since;        /* last disturbance */
   uint8_t accel_ok, press_ok, ring_n, ring_i, mode;
+  uint8_t zero_gen;           /* counts (re)zeros, for the GPS anchor */
 } s;
+
+baro_gps_anchor baro_gps;
 
 static inline float ema_gain(uint32_t dt, uint32_t tau)
 {
@@ -43,6 +46,7 @@ void baro_ref_reset(float p, uint32_t now)
   baro_ref.frozen = 0.0f;
   s.press_ok = s.ring_n = 0;
   s.mode = BARO_REF_PAUSED;
+  ++s.zero_gen;
   disturbed(now);
 }
 
@@ -146,6 +150,67 @@ float baro_ref_update(float p, uint32_t now, bool on_pad)
     if (s.ring_n < BARO_REF_RING) ++s.ring_n;
   }
   return baro_ref.ref;
+}
+
+static inline float clampf(float v, float lim)
+{
+  return v > lim ? lim : v < -lim ? -lim : v;
+}
+
+bool baro_ref_gps(float msl, uint32_t now, bool on_pad)
+{
+  baro_gps_anchor *const a = &baro_gps;
+  uint32_t dt = now - a->fix_ms;
+  a->fix_ms = now;
+  if (!on_pad || baro_ref.frozen != 0.0f || !s.press_ok || !(baro_ref.ref > 0.0f) ||
+      now - s.press_ms > BARO_REF_GAP_MS || !isfinite(msl))
+    return false;
+
+  if (a->zero_gen != s.zero_gen) { /* (re)zeroed: record it again */
+    a->zero_gen = s.zero_gen;
+    a->state = BARO_GPS_NONE;
+    a->applied = 0.0f;
+  }
+  const bool gap = dt > BARO_GPS_GAP_MS;
+  if (dt > BARO_GPS_DT_MAX_MS) dt = BARO_GPS_DT_MAX_MS;
+  /* The GPS altitude of the reference level: the fix less the barometric
+   * height of the 1 s pressure average above the reference. */
+  const float k = baro_ref.ref * (1.0f / BARO_GPS_H_M); /* Pa per m */
+  const float x = msl - (s.off - s.fast) / k;
+  const float d = x - a->alt;
+  const bool near = fabsf(d) <= BARO_GPS_GATE_M;
+
+  if (a->state == BARO_GPS_LOCKED) {
+    if (near) {
+      a->ok_ms = now;
+      const float g = ema_gain(dt, BARO_GPS_TAU_MS);
+      if (s.mode == BARO_REF_TRACKING) {
+        a->alt += g * d;
+      } else {
+        const float step = clampf(g * d * k, BARO_GPS_SLEW_PA_S * 0.001f * (float)dt);
+        const float applied = clampf(a->applied + step, BARO_GPS_MAX_PA);
+        s.off = clampf(s.off + applied - a->applied, BARO_REF_MAX_SHIFT_PA);
+        a->applied = applied;
+        baro_ref.ref = baro_ref.zero + s.off;
+      }
+      return false;
+    }
+    if (now - a->ok_ms <= BARO_GPS_RELEARN_MS) return false;
+    a->state = BARO_GPS_NONE;
+  }
+  if (a->state == BARO_GPS_NONE || gap || !near) {
+    a->state = BARO_GPS_LEARNING;
+    a->alt = x;
+    a->n = 1;
+    a->since_ms = now;
+    return false;
+  }
+  if (a->n < 255u) ++a->n;
+  a->alt += d / (float)a->n;
+  if (now - a->since_ms < BARO_GPS_LEARN_MS) return false;
+  a->state = BARO_GPS_LOCKED;
+  a->ok_ms = now;
+  return true;
 }
 
 uint8_t baro_ref_mode(void)
