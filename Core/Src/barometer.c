@@ -745,7 +745,10 @@ HAL_StatusTypeDef baro_init(SPI_HandleTypeDef *hspi, const struct baro_config *c
     }
 
     if (!ok) {
-      log_err("BARO: baseline pressure invalid: %.1f Pa", p);
+      /* The text "%.1f Pa" always produced: newlib-nano's printf has no
+       * float conversions and skips the value. Passing none keeps the
+       * double-precision promotion (and soft-float library) out. */
+      log_err("BARO: baseline pressure invalid:  Pa");
       return HAL_ERROR;
     }
 
