@@ -379,6 +379,65 @@ int main(void)
 """
 
 
+AGL_REFERENCE = r"""
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+#include "baro_reference.h"
+
+/* baro_agl() against the powf() form it replaced, at every float pressure
+ * of the sensor range for pads across the baseline range: within 6 mm (one
+ * or two float steps of powf()'s result, ~2.6 mm each), non-increasing in
+ * p, and within 4 mm of the exact value of the same formula. */
+static float powf_form(float p, float p0)
+{
+  return BARO_ISA_T0_L * powf(p0 * (1.0f / BARO_ISA_P0), BARO_ISA_EXP) *
+         (1.0f - powf(p / p0, BARO_ISA_EXP));
+}
+static double exact(float p, float p0)
+{
+  const double c = (double)BARO_ISA_EXP;
+  return (double)BARO_ISA_T0_L * pow((double)p0 / (double)BARO_ISA_P0, c) *
+         (1.0 - pow((double)p / (double)p0, c));
+}
+static float next_up(float f) { uint32_t u; memcpy(&u, &f, 4); ++u; memcpy(&f, &u, 4); return f; }
+static int finite_class(float f) { uint32_t u; memcpy(&u, &f, 4); u &= 0x7fffffffu; return u > 0x7f800000u ? 2 : u == 0x7f800000u; }
+
+int main(void)
+{
+  double worst = 0.0, worst_exact = 0.0, worst_old_exact = 0.0;
+  for (int i = 0; i <= 8; ++i) {
+    const float p0 = i == 8 ? 101325.0f : 69000.0f + 5250.0f * (float)i;
+    float prev = INFINITY;
+    for (float p = 30000.0f; p <= 125000.0f; p = next_up(p)) {
+      const float got = baro_agl(p, p0), old = powf_form(p, p0);
+      assert(isfinite(got) && got <= prev);
+      prev = got;
+      const double d = fabs((double)got - (double)old);
+      if (d > worst) worst = d;
+      const double t = exact(p, p0);
+      if (fabs(got - t) > worst_exact) worst_exact = fabs(got - t);
+      if (fabs(old - t) > worst_old_exact) worst_old_exact = fabs(old - t);
+    }
+  }
+  printf("baro_agl vs powf form: max %.4f m; vs exact %.4f m (powf form %.4f m)\n",
+         worst, worst_exact, worst_old_exact);
+  assert(worst <= 0.006 && worst_exact <= 0.004);
+  /* Special values classify as the powf form's (finite / inf / NaN). */
+  const float v[] = {0.0f, -0.0f, -5.0f, 1e-40f, 1e-30f, 1.0f, 3e4f, 1e5f, 1e30f, INFINITY, -INFINITY, NAN};
+  for (unsigned a = 0; a < sizeof v / sizeof v[0]; ++a)
+    for (unsigned b = 0; b < sizeof v / sizeof v[0]; ++b) {
+      const float got = baro_agl(v[a], v[b]), old = powf_form(v[a], v[b]);
+      assert(finite_class(got) == finite_class(old));
+      if (finite_class(old) == 0) assert(fabsf(got - old) <= 1e-5f * fabsf(old) + 0.01f);
+    }
+  return 0;
+}
+"""
+
+
 class BaroReferenceTests(unittest.TestCase):
     def test_tracking_gates_and_freeze(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -416,6 +475,19 @@ class BaroReferenceTests(unittest.TestCase):
                             str(out / 'a.c'), str(BASE / 'Core/Src/baro_reference.c'),
                             '-o', str(exe), '-lm'], check=True)
             result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60)
+            print(result.stdout)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_agl_matches_the_powf_form(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            (out / 'r.c').write_text(AGL_REFERENCE)
+            exe = out / 'ref'
+            subprocess.run(['cc', '-std=gnu11', '-O2', '-Wall', '-Wextra', '-Werror',
+                            '-I', str(BASE / 'Core/Inc'),
+                            str(out / 'r.c'), str(BASE / 'Core/Src/baro_reference.c'),
+                            '-o', str(exe), '-lm'], check=True)
+            result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=300)
             print(result.stdout)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

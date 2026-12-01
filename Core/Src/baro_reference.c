@@ -29,14 +29,66 @@ static inline float ema_gain(uint32_t dt, uint32_t tau)
 
 static inline void disturbed(uint32_t now) { s.calm_since = now; }
 
+/* r^BARO_ISA_EXP - one, one 0 or 1, in place of powf(r, BARO_ISA_EXP)
+ * (which linked 2.3 KB of libm). Near r = 1 (the pad) it is
+ * expm1(c ln r) + (1 - one), so with one = 1 the result keeps its relative
+ * precision where 1 - powf() lost it. Within the pressures baro_agl() sees,
+ * |c ln r| < ln(2)/2 and only the polynomials run; outside, exp is range
+ * reduced. Special values as powf(): +-0 gives 0, +-inf gives +inf, r < 0
+ * gives NaN and NaN passes through. Bit tests: -ffast-math assumes finite
+ * floats. */
+static float isa_pow(float r, float one)
+{
+  union { float f; uint32_t u; } v = {r};
+  int k = 0;
+  if (v.u - 0x00800000u >= 0x7f000000u) { /* not a positive normal */
+    if ((v.u << 1) == 0u) return -one;
+    if ((v.u << 1) == 0xff000000u) v.u = 0x7f800000u;
+    if (v.u >= 0x7f800000u) { /* +inf, NaN or negative */
+      if ((v.u & 0x7fffffffu) < 0x7f800000u) v.u = 0x7fc00000u;
+      return v.f;
+    }
+    v.f *= 33554432.0f; /* subnormal: 2^25 */
+    k = -25;
+  }
+  /* r = 2^k f, f in [sqrt(1/2), sqrt(2)) */
+  k += (int)(v.u >> 23) - 127;
+  uint32_t m = v.u & 0x7fffffu;
+  if (m > 0x3504f3u) { m |= 0x3f000000u; ++k; }
+  else m |= 0x3f800000u;
+  v.u = m;
+  const float u = v.f - 1.0f;           /* exact */
+  const float s = u / (2.0f + u);       /* ln f = 2 atanh(s), |s| < 0.172 */
+  const float z = s * s;
+  const float lnf = 2.0f * s + s * z * (0.66666667f + z * (0.4f +
+                    z * (0.28571429f + z * 0.22222222f)));
+  /* ln 2 = 0x3f317180 + 1.4286068e-6: k * the first is exact */
+  const float ln_r = ((float)k * 0.693145751953125f + lnf) + (float)k * 1.4286068e-6f;
+  float t = BARO_ISA_EXP * ln_r;
+  int j = 0;
+  if (!(t >= -0.34657359f && t <= 0.34657359f)) {
+    const float jf = t * 1.44269504f;
+    j = (int)(jf < 0.0f ? jf - 0.5f : jf + 0.5f);
+    t = (t - (float)j * 0.693145751953125f) - (float)j * 1.4286068e-6f;
+  }
+  /* expm1(t), |t| <= ln(2)/2 (plus rounding): Taylor to t^8 */
+  const float em = t + t * t * (0.5f + t * (0.16666667f + t * (0.041666668f +
+                   t * (0.0083333338f + t * (0.0013888889f + t * (1.9841270e-4f +
+                   t * 2.4801587e-5f))))));
+  if (j == 0) return em + (1.0f - one);
+  v.f = 1.0f + em;
+  v.u += (uint32_t)j << 23;             /* times 2^j, j in [-28, 25]: normal */
+  return v.f - one;
+}
+
 float baro_agl(float p, float p0)
 {
   static float key, scale; /* p0 and T_pad/L for it */
   if (p0 != key) {
-    scale = BARO_ISA_T0_L * powf(p0 * (1.0f / BARO_ISA_P0), BARO_ISA_EXP);
+    scale = BARO_ISA_T0_L * isa_pow(p0 * (1.0f / BARO_ISA_P0), 0.0f);
     key = p0;
   }
-  return scale * (1.0f - powf(p / p0, BARO_ISA_EXP));
+  return scale * -isa_pow(p / p0, 1.0f);
 }
 
 void baro_ref_reset(float p, uint32_t now)
