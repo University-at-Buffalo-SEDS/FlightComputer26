@@ -170,6 +170,9 @@ if (ENABLE_TELEMETRY)
     set(SEDSNET_MAX_QUEUE_BUDGET "8192" CACHE STRING
         "Bound transient network storage during multi-board discovery" FORCE)
     set(SEDSNET_MAX_RECENT_RX_IDS "16" CACHE STRING "" FORCE)
+    # SEDSnet 10 per-source anti-replay window for a leaf board's sources
+    # (256: about 32 frames/s per source for 6 s, 72 B per source).
+    set(SEDSNET_ENV_RX_REPLAY_WINDOW "256" CACHE STRING "" FORCE)
     set(SEDSNET_ENV_STARTING_QUEUE_SIZE "512" CACHE STRING "" FORCE)
     set(SEDSNET_ENV_QUEUE_GROW_STEP "1.25" CACHE STRING "" FORCE)
     # Radio startup ACK measured at 2.820 s, beyond the default retry window.
