@@ -6,8 +6,7 @@ set(SEDSNET_SCHEMA_FILE "${CMAKE_SOURCE_DIR}/config/sedsnet.json")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
              "${SEDSNET_SCHEMA_FILE}")
 
-set(SEDSNET_FORCE_RELEASE ON CACHE BOOL
-    "Build SEDSNet in release mode for embedded firmware" FORCE)
+include("${CMAKE_CURRENT_LIST_DIR}/sedsnet_profile.cmake")
 set(SEDSNET_EMBEDDED_BUILD ON CACHE BOOL "Build SEDSNet for an embedded target" FORCE)
 include("${CMAKE_CURRENT_LIST_DIR}/sedsnet_codegen.cmake")
 
