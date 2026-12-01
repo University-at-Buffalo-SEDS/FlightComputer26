@@ -54,8 +54,10 @@ typedef arm_matrix_instance_f32 matrix;
 
 #define fvsqrt        arm_sqrt_f32
 #define fatan2        arm_atan2_f32
-#define fcos          arm_cos_f32
-#define fsin          arm_sin_f32
+#define fcos          fc_cos /* arm_cos_f32 on a quarter table (kalman.c) */
+#define fsin          fc_sin /* arm_sin_f32 likewise */
+float fc_sin(float x);
+float fc_cos(float x);
 
 #define chol_lotri		arm_mat_cholesky_f32
 #define mtranspose    arm_mat_trans_f32
