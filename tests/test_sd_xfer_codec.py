@@ -100,7 +100,8 @@ def encode(exe, tmp, data, block=16384, cap=480, window=1024):
 
 
 def fmt_float(value):
-    """sd_float_format.h, bit for bit (binary64 normalisation of a binary32)."""
+    """sd_float_format.h, bit for bit (binary64 normalisation of a binary32,
+    multiplying by binary64 0.1 as the release build always did)."""
     value = struct.unpack('<f', struct.pack('<f', value))[0]
     bits = struct.unpack('<I', struct.pack('<f', value))[0]
     sign = '-' if bits >> 31 else ''
@@ -111,7 +112,7 @@ def fmt_float(value):
         return sign + '0'
     n, e = abs(value), 0
     while n >= 10.0:
-        n /= 10.0
+        n *= 0.1
         e += 1
     while n < 1.0:
         n *= 10.0
