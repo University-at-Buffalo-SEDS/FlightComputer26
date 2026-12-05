@@ -161,7 +161,12 @@
 
 #define SENSOR_REINIT_ATTEMPTS 3
 
-#define GPS_DELAY_MS 	200
+/* GPS counts as delayed (GPS_Delayed, "#delayed GPS" in flight) when no fix
+ * arrived for this long: the estimator's own freshness (GPS_FRESH_MS). It was
+ * 200 ms, shorter than any fix interval (250 ms at 4 Hz, 1 s before), so the
+ * warning fired on almost every check (firmware simulation: 78 in one flight
+ * with GPS arriving throughout). */
+#define GPS_DELAY_MS 	2000
 #define GPS_MAX_DELAYS	40
 #define GPS_MAX_MALFORM 40
 #define GPS_SUS_DELAYS	(GPS_MAX_DELAYS / 2)
