@@ -51,6 +51,7 @@ extern void *kfpool_buf;
 void descent_predict(const float);
 void descent_update(void);
 void descent_update_z(const float *z);
+void descent_update_gps(const float *z, float alt_var);
 void descent_hold(void);
 void descent_initialize(fu32);
 

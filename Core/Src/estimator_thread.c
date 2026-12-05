@@ -118,8 +118,8 @@ static inline bool gps_trusted(uint32_t t)
   if (!gps_watch.seen) { gps_watch.seen = true; gps_watch.sea = meas.gps.sea; gps_watch.moved_ms = t - GPS_STUCK_MS; }
   else if (meas.gps.sea != gps_watch.sea) { gps_watch.sea = meas.gps.sea; gps_watch.moved_ms = t; }
   /* Fresh: the receiver read it within GPS_FRESH_MS (the RF board's stamp;
-   * arrival without network time). Poor reported vertical accuracy is not
-   * trusted for altitude (unknown, NMEA: passes). */
+   * arrival without network time). Only an absurd reported vertical accuracy
+   * is refused (the update weights the rest by it; unknown, NMEA: passes). */
   const bool accurate = g_gps_nav.v_acc < 0.0f || g_gps_nav.v_acc <= GPS_MAX_VACC_M;
   return (uint32_t)(now_ms() - g_gps_fix_ms) < GPS_FRESH_MS && accurate &&
          (uint32_t)(t - gps_watch.moved_ms) < GPS_STUCK_MS;
@@ -793,7 +793,8 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
   else if (gps_ok)
   {
     const float z[3] = { meas.gps.lon, meas.gps.lat, meas.gps.sea - LAUNCH_SITE_SEA };
-    descent_update_z(z);
+    const float v_acc = g_gps_nav.v_acc;
+    descent_update_gps(z, v_acc > 0.0f ? v_acc * v_acc : 0.0f);
     backup_dr_trust(&dr, t, svec(0).alt, svec(0).vel, true);
   }
   else

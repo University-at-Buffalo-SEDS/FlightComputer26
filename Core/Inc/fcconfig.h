@@ -129,10 +129,15 @@
 /* A packet stamp older than this is implausible: the fix counts as read on
  * arrival instead (clock not settled, a stamp from another time base). */
 #define GPS_STAMP_MAX_AGE_MS 10000U
-/* Reported accuracies past which a fix does not drive the barometer anchor
- * or the descent filter's altitude (-1, unknown under NMEA, passes). */
+/* Reported vertical accuracy (-1, unknown under NMEA, passes):
+ * - the pad barometer anchor ignores fixes worse than BARO_GPS_MAX_VACC_M;
+ * - the descent filter weights a GPS altitude by its accuracy (variance
+ *   v_acc^2, never tighter than the barometer's) and refuses only fixes worse
+ *   than GPS_MAX_VACC_M: when the barometer is out, even a coarse fix beats
+ *   dead reckoning (host replay: refusing 30 m fixes fired the main about
+ *   12 s early on dead reckoning). */
 #define BARO_GPS_MAX_VACC_M 8.0f
-#define GPS_MAX_VACC_M 15.0f
+#define GPS_MAX_VACC_M 100.0f
 
 
 /* Kalman */

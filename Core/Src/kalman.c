@@ -483,6 +483,19 @@ void descent_update_z(const float *z)
 }
 
 
+/* A GPS step: the altitude row's measurement variance for this update only,
+ * from the receiver's reported vertical accuracy (alt_var, m^2), so a fix of
+ * a few metres pulls as hard as the barometer and a poor one gently, instead
+ * of either replacing the estimate or being refused for dead reckoning. */
+void descent_update_gps(const float *z, float alt_var)
+{
+  const float keep = DKF_R[2][2];
+  if (alt_var > keep) DKF_R[2][2] = alt_var;
+  descent_update_z(z);
+  DKF_R[2][2] = keep;
+}
+
+
 /* Ascent (extended) KF.
  * Implementer's notes:
  *    1. Uses mxa to store Omega (quaternion propagation)
