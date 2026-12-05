@@ -95,7 +95,8 @@ class LaunchCoreFlashFixesTests(unittest.TestCase):
 
     def test_flash_layout_module_is_launchcores(self):
         ours = (self.ROOT / 'cmake/launchcore_flash_layout.py').read_bytes()
-        for upstream in sorted(self.ROOT.glob('build/**/_deps/sedslaunchcore-src/tools/launchcore_flash_layout.py')):
+        for upstream in sorted([*self.ROOT.glob('build/**/_deps/sedslaunchcore-src/tools/launchcore_flash_layout.py'),
+                               *self.ROOT.glob('.deps/launchcore-*/tools/launchcore_flash_layout.py')]):
             with self.subTest(upstream=str(upstream)):
                 self.assertEqual(ours, upstream.read_bytes())
 

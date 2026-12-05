@@ -26,6 +26,10 @@ import webbrowser
 FLASH = (0x08000000, 0x08080000)
 RAM = (0x20000000, 0x20044000)
 SOURCE_ROOT = Path(__file__).resolve().parent.parent
+import sys as _sys
+_sys.path.insert(0, str(SOURCE_ROOT))
+import seds_stlink  # noqa: E402  (which ST-Link is the FC's)
+FC_DEVICE_ID = 0x478  # build.py EXPECTED_DEVICE_ID
 DHCSR = 0xE000EDF0  # Read only: S_HALT bit; never written.
 MONITOR_MAGIC = 0x46434d32
 
@@ -717,10 +721,22 @@ def main(argv=None):
             if not executable:raise ValueError('OpenOCD not found; install OpenOCD and pass --openocd PATH')
             serial=args.serial
             if not serial:
-                listing=subprocess.run([find_cli(args.programmer),'--list','st-link'],capture_output=True,text=True,timeout=15)
-                serials=re.findall(r'ST-?LINK\s+SN\s*:\s*(\S+)',listing.stdout,re.I)
-                if listing.returncode or len(serials)!=1:raise ValueError('Select one probe with --serial; use --list-probes to inspect USB probes')
-                serial=None
+                # Several ST-Links: the FC's MCU, then its firmware (the build's
+                # .bin next to the ELF); not detected: a warning and a choice.
+                # A lone probe gets no OpenOCD serial filter (macOS OpenOCD 0.12
+                # cannot read STLINK-V3 serials).
+                cli=find_cli(args.programmer)
+                probes=seds_stlink.list_probes(cli)
+                if len(probes)>1:
+                    image=Path(paths[0]).with_suffix('.bin')
+                    try:
+                        serial=seds_stlink.choose(cli,FC_DEVICE_ID,image if image.exists() else None,FLASH[0],
+                                                  say=lambda kind,msg:print(('WARNING: ' if kind=='warn' else '')+msg),
+                                                  board='the flight computer')
+                    except seds_stlink.StlinkError as e:raise ValueError(str(e))
+                elif probes:
+                    det=seds_stlink.detect(cli,FC_DEVICE_ID,None,FLASH[0],'the flight computer')
+                    if det.warning:print('WARNING:',det.warning+'; the firmware match below refuses any other board')
             probe=OpenOCDProbe(executable,serial,args.frequency)
             matched=True
             try:

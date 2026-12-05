@@ -95,3 +95,6 @@ __pycache__/
 third_party/embedded-crc32fast/target/
 
 third_party/embedded-crc32fast/Cargo.lock
+
+# Persistent dependency source cache (SEDSnet, LaunchCore); see cmake/sedsnet_source.cmake
+/.deps/

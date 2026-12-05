@@ -536,7 +536,13 @@ def _cache_value(cache: Path, key: str) -> str | None:
 
 def launchcore_source_dir(buildir: Path) -> Path:
         configured = _cache_value(buildir / "CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE")
-        return Path(configured) if configured else buildir / "_deps" / "sedslaunchcore-src"
+        if not configured:
+                configured = _cache_value(buildir / "CMakeCache.txt", "SEDS_LAUNCHCORE_SOURCE_DIR")
+        if configured:
+                return Path(configured)
+        old = buildir / "_deps" / "sedslaunchcore-src"
+        cached = sorted((PROJECT / ".deps").glob("launchcore-*"), key=lambda p: p.stat().st_mtime, reverse=True)
+        return old if old.exists() or not cached else cached[0]
 
 
 def sign_application_image(buildir: Path, options: dict, factory: bool = False) -> bool:
@@ -666,13 +672,32 @@ def run_dfu(cmd: list[str]):
                 sys.exit(f"Command failed (exit {returncode}): dfu-util")
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import seds_stlink  # noqa: E402  (seds_stlink.py: which ST-Link to flash with)
+
+# STM32 device ID of this board's MCU (the flash refuses any other target).
+EXPECTED_DEVICE_ID = 0x478
+
+
+def _choose_stlink(writes, options: dict):
+        """The ST-Link serial to flash with when several are attached: this
+        board's MCU, then this repository's firmware, else ask (seds_stlink)."""
+        image, at = writes[0]
+        try:
+                return seds_stlink.choose(seds_stlink.find_cli(), EXPECTED_DEVICE_ID, Path(image),
+                                          int(str(at).split(":")[0], 0), explicit=options.get("stlink-serial"),
+                                          say=lambda kind, message: print(message))
+        except seds_stlink.StlinkError as e:
+                sys.exit(str(e))
+
+
 def verify_stm32_target(exe: str, connect: str) -> None:
     """Refuse a CubeProgrammer write when the connected MCU family is wrong."""
     probe = subprocess.run([exe, "-c", *connect.split()], capture_output=True,
                            text=True, timeout=30)
     output = re.sub(r"\x1b\[[0-9;]*m", "", probe.stdout + probe.stderr)
     found = re.search(r"Device ID\s*:\s*(0x[0-9a-fA-F]+)", output)
-    if probe.returncode or found is None or int(found.group(1), 16) != 0x478:
+    if probe.returncode or found is None or int(found.group(1), 16) != 0x478:  # 0x478 == EXPECTED_DEVICE_ID
         actual = found.group(1) if found else "unidentified"
         raise RuntimeError(f"Refusing flash: expected STM32 device 0x478, got {actual}. Check ST-Link wiring.")
 
@@ -744,18 +769,22 @@ def flash(path: Path, address: str, options: dict, workdir: Path | None = None):
                         dfuse_address = at if ":" in at or not last else f"{at}:leave"
                         run_dfu([ "dfu-util", "-a", "0", "-s", dfuse_address, "-D", str(image)])
         elif options["flash-st"]:
-                stm32prog = require_tool(STM32_PROG_CLI)
-                verify_stm32_target(stm32prog, "port=SWD mode=UR reset=HWrst")
-                cmd = [ stm32prog, "-c", "port=SWD", "mode=UR", "reset=HWrst"]
+                stm32prog = shutil.which(STM32_PROG_CLI) or seds_stlink.find_cli() or require_tool(STM32_PROG_CLI)
+                serial = _choose_stlink(writes, options)
+                sn = [f"sn={serial}"] if serial else []
+                verify_stm32_target(stm32prog, " ".join(["port=SWD", *sn, "mode=UR", "reset=HWrst"]))
+                cmd = [ stm32prog, "-c", "port=SWD", *sn, "mode=UR", "reset=HWrst"]
                 cmd += factory_erase_pages(options)
                 for image, at in writes:
                         cmd += ["-w", str(image), at]
                 run(cmd + ["-v", "-rst"])
         elif options["flash-stlink"]:
                 stflash = require_tool("st-flash")
+                serial = _choose_stlink(writes, options)
+                sn = ["--serial", serial] if serial else []
                 for index, (image, at) in enumerate(writes):
                         last = index == len(writes) - 1
-                        run(_st_flash_freq([stflash, *(["--reset"] if last else []), "write", str(image), at]))
+                        run(_st_flash_freq([stflash, *sn, *(["--reset"] if last else []), "write", str(image), at]))
 
 
 def gdb_st_session(path: Path):
@@ -1069,6 +1098,7 @@ def make_parser() -> argparse.ArgumentParser:
         if command == "flash":
             p.add_argument("--keep-settings", action="store_true", help="Keep the persistent store on a factory flash (default: erase it).")
             p.add_argument("--method", choices=("stm32prog-cli","dfu","st-flash"), default="stm32prog-cli", help="Programmer (default: STM32CubeProgrammer over SWD).")
+            p.add_argument("--stlink-serial", default=None, metavar="SN", help="ST-Link serial to flash with when several are attached (default: this board's MCU, then its running firmware, else ask; env SEDS_STLINK_SERIAL).")
         if command == "test":
             p.add_argument("--all", "--full", dest="all_tests", action="store_true", help="Also run library, simulator and linked-firmware tests.")
             p.add_argument("--ultra-soak", action="store_true", help="Run the extended soak; requires --all.")
@@ -1087,6 +1117,7 @@ def cli_build_options(args):
     options["toolchain"] = args.toolchain
     options["generator"] = args.generator
     options["keep-settings"] = getattr(args, "keep_settings", False)
+    options["stlink-serial"] = getattr(args, "stlink_serial", None)
     options["signing-args"] = args
     options["nosign"] = bool(getattr(args, "no_sign", False))
     if args.cmd == "flash":
