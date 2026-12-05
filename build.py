@@ -210,6 +210,74 @@ DEBUG_PORT      = 4242
 STM32_PROG_CLI  = "STM32_Programmer_CLI"
 
 
+
+_COLORS = {"ok": "32", "warn": "33", "err": "31", "run": "36", "info": "34"}
+
+
+def _use_color() -> bool:
+    """ANSI colour on a terminal; off when piped, with NO_COLOR or TERM=dumb."""
+    return sys.stdout.isatty() and "NO_COLOR" not in os.environ and os.environ.get("TERM") != "dumb"
+
+
+# Progress lines a tool prints one per update ("120/254 pages written",
+# "-> Flash page at 0x8001000 erased", "Download [==  ]  42%"): on a
+# terminal they overwrite each other on one line.
+_PROGRESS_RE = re.compile(
+    r"^\s*(\d+\s*/\s*\d+\b.*\b(pages?|bytes|written|erased|sectors?)\b.*"
+    r"|->\s*Flash page at 0x[0-9A-Fa-f]+ erased.*"
+    r"|.*\b\d{1,3}(\.\d+)?\s*%\s*)$")
+
+
+def _run_streamed(cmd, cwd=None, env=None) -> int:
+    """Run cmd and copy its output to the terminal, rewriting progress lines
+    in place (carriage return) instead of one line per update."""
+    proc = subprocess.Popen(cmd, cwd=str(cwd) if cwd else None, env=env,
+                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, bufsize=0)
+    assert proc.stdout is not None
+    out = sys.stdout
+    in_progress = False
+    buf = ""
+
+    def emit(line: str, final: bool) -> None:
+        nonlocal in_progress
+        if _PROGRESS_RE.match(line):
+            out.write("\r\033[K" + line.rstrip())
+            in_progress = True
+        elif line.strip() or final:
+            if in_progress:
+                out.write("\n")
+                in_progress = False
+            out.write(line.rstrip() + "\n")
+        out.flush()
+
+    while True:
+        chunk = proc.stdout.read(4096)
+        if not chunk:
+            break
+        buf += chunk.decode("utf-8", "replace")
+        parts = re.split(r"\r\n|\r|\n", buf)
+        buf = parts.pop()
+        for line in parts:
+            emit(line, False)
+    if buf:
+        emit(buf, True)
+    if in_progress:
+        out.write("\n")
+        out.flush()
+    return proc.wait()
+
+
+# st-flash SWD clock. Its default is 1.8 MHz; ST-Link V2 runs 4 MHz (V3 up to
+# 24 MHz). Lower it with ST_FLASH_FREQ_KHZ=1800 for a long or noisy SWD cable.
+ST_FLASH_FREQ_KHZ = int(os.environ.get("ST_FLASH_FREQ_KHZ", "4000"))
+
+
+def _st_flash_freq(cmd: list) -> list:
+    """cmd with --freq after the st-flash executable (if not already given)."""
+    if cmd and Path(str(cmd[0])).name == "st-flash" and "--freq" not in cmd:
+        return [cmd[0], "--freq", str(ST_FLASH_FREQ_KHZ), *cmd[1:]]
+    return list(cmd)
+
 def run(cmd: list[str], *, pipeline: bool = False):
         try:
                 if pipeline:
@@ -221,7 +289,12 @@ def run(cmd: list[str], *, pipeline: bool = False):
                                 text=True
                         )
                         return proc
-                else:        
+                elif sys.stdout.isatty():
+                        code = _run_streamed(cmd)
+                        if code:
+                                raise subprocess.CalledProcessError(code, cmd)
+                        return None
+                else:
                         subprocess.run(cmd, check=True)
                         return None
 
@@ -682,7 +755,7 @@ def flash(path: Path, address: str, options: dict, workdir: Path | None = None):
                 stflash = require_tool("st-flash")
                 for index, (image, at) in enumerate(writes):
                         last = index == len(writes) - 1
-                        run([stflash, *(["--reset"] if last else []), "write", str(image), at])
+                        run(_st_flash_freq([stflash, *(["--reset"] if last else []), "write", str(image), at]))
 
 
 def gdb_st_session(path: Path):
