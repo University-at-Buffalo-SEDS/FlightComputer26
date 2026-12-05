@@ -210,9 +210,19 @@ typedef struct cm_align state_metadata {
   fi16 kf_deviations;
 } sv_meta;
 
+/* GPS_DATA beyond position (RF NAV-PVT): velocity (m/s, NED), accuracies
+ * (m, m/s; -1 unknown), fix type (0 none, 2 2D, 3 3D, 4 GNSS+DR), satellites. */
+typedef struct gps_navigation {
+  float vel_n, vel_e, vel_d;
+  float h_acc, v_acc, s_acc;
+  uint8_t fix_type, num_sv;
+} gps_nav;
+
 typedef struct rf_distribution_block {
   volatile kf_gps rail;
   volatile f_xyz coords_buf;
+  volatile gps_nav nav_buf;
+  volatile uint64_t stamp_ms;   /* packet timestamp: network ms the fix was read */
   spinlock rflock;
   volatile bool updated;
 } rf_receiver;

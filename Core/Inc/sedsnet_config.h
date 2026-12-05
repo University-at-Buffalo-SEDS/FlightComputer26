@@ -21,6 +21,7 @@
 
 #define SEDS_DT_GENERIC_ERROR ((SedsDataType)30636108U)
 #define SEDS_DT_GPS_DATA ((SedsDataType)100U)
+#define SEDS_DT_GPS_NAV ((SedsDataType)238278026U)
 #define SEDS_DT_GYRO_DATA ((SedsDataType)255278604U)
 #define SEDS_DT_ACCEL_DATA ((SedsDataType)210576985U)
 #define SEDS_DT_BATTERY_VOLTAGE ((SedsDataType)54485088U)

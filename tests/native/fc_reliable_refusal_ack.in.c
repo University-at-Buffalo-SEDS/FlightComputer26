@@ -41,7 +41,7 @@ static unsigned thread_comm_send(uint32_t m,unsigned w){(void)m;(void)w;++postin
 /* sensor_thread.c puts the return type on its own line. */
 static inline SedsResult
 /* SOURCE_FUNCTION:implicit_postinit */
-static SedsResult process_gps_packet(const uint8_t*d,size_t n){(void)d;(void)n;return SEDS_OK;}
+static SedsResult process_gps_packet(const uint8_t*d,size_t n,uint64_t s){(void)d;(void)n;(void)s;return SEDS_OK;}
 /* deployment_pulse.c runs for real: a Deploy (12) or Expand (13) starts the
  * actual channel pulse, which cannot be re-started while it runs and ends
  * after 500 ticks of fc_runtime_tick; Rewind_State (22) steps the state. */

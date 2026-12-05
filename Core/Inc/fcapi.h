@@ -72,6 +72,11 @@ extern TX_EVENT_FLAGS_GROUP eval_stage;
 extern kf_svec sv[];
 extern sv_meta sm;
 extern measm meas;
+/* The last GPS fix taken (sensor thread): navigation fields and the local
+ * time (now_ms) the receiver read it, from the packet stamp when network
+ * time allows, else its arrival. */
+extern volatile gps_nav g_gps_nav;
+extern volatile uint32_t g_gps_fix_ms;
 extern spinlock meas_locks[];
 
 /* What brought a descent step: a barometer sample, a GPS fix (outside
@@ -440,6 +445,7 @@ static inline char *debug_descriptor(SedsDataType logged)
     case SEDS_DT_FLIGHT_COMMAND:  return "FlightCommand";
     case SEDS_DT_HEARTBEAT:       return "G_Heartbeat";
     case SEDS_DT_GPS_DATA:        return "GPSData";
+    case SEDS_DT_GPS_NAV:         return "GPSNav";
     case SEDS_DT_ASCENT_BIASES:   return "AscentBiases";
     default:                      return "SomeRandomData";
   }

@@ -144,6 +144,11 @@ extern float g_launch_site[3];
 
 /* Globals the evaluator and filters share with tasks this host does not run */
 measm meas;
+/* The sensor thread's last GPS fix (fcapi.h): its read time and navigation
+ * fields. IGT_GPS_VACC=<m> replays fixes with that reported vertical
+ * accuracy (default 3 m; -1: unknown, as under NMEA) to exercise the gate. */
+volatile gps_nav g_gps_nav;
+volatile uint32_t g_gps_fix_ms;
 spinlock meas_locks[MEMS_Devices];
 volatile log_rates rates = { LOG_RATE_SD, LOG_RATE_GND };
 volatile fu32 local_time[Time_Users];
@@ -252,6 +257,12 @@ static void parse_silent(const char *spec)
 int main(int argc, char **argv)
 {
   parse_silent(getenv("IGT_SILENT"));
+  {
+    const char *vacc = getenv("IGT_GPS_VACC");
+    g_gps_nav.fix_type = 3U; g_gps_nav.num_sv = 12U;
+    g_gps_nav.h_acc = 2.0f; g_gps_nav.s_acc = 0.3f;
+    g_gps_nav.v_acc = vacc ? (float)atof(vacc) : 3.0f;
+  }
   snprintf(igt_root, sizeof igt_root, "%s", argv[1]);
   margins = getenv("IGT_RUD_MARGINS") != NULL;
   if (argc > 4) {
@@ -326,6 +337,7 @@ int main(int argc, char **argv)
         meas.gps.lon = fabsf(fix.lon - rail.lon);
         meas.gps.lat = fabsf(fix.lat - rail.lat);
         timer_update(HeartbeatRF);
+        g_gps_fix_ms = host_now;
       }
     }
     const ULONG done = arrived & request;

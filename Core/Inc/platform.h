@@ -306,6 +306,7 @@ typedef enum SedsDataType_Debug {
   SEDS_DT_FLIGHT_COMMAND,
   SEDS_DT_HEARTBEAT,
   SEDS_DT_GPS_DATA,
+  SEDS_DT_GPS_NAV,
   SEDS_DT_ASCENT_BIASES,
 } SedsDataType;
 

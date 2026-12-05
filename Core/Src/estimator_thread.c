@@ -117,7 +117,12 @@ static inline bool gps_trusted(uint32_t t)
 {
   if (!gps_watch.seen) { gps_watch.seen = true; gps_watch.sea = meas.gps.sea; gps_watch.moved_ms = t - GPS_STUCK_MS; }
   else if (meas.gps.sea != gps_watch.sea) { gps_watch.sea = meas.gps.sea; gps_watch.moved_ms = t; }
-  return timer_fetch(HeartbeatRF) < GPS_FRESH_MS && (uint32_t)(t - gps_watch.moved_ms) < GPS_STUCK_MS;
+  /* Fresh: the receiver read it within GPS_FRESH_MS (the RF board's stamp;
+   * arrival without network time). Poor reported vertical accuracy is not
+   * trusted for altitude (unknown, NMEA: passes). */
+  const bool accurate = g_gps_nav.v_acc < 0.0f || g_gps_nav.v_acc <= GPS_MAX_VACC_M;
+  return (uint32_t)(now_ms() - g_gps_fix_ms) < GPS_FRESH_MS && accurate &&
+         (uint32_t)(t - gps_watch.moved_ms) < GPS_STUCK_MS;
 }
 
 static inline void note_chutes(uint32_t t)

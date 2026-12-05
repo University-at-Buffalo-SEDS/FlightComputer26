@@ -31,6 +31,8 @@
 TX_THREAD sensor_thread;
 
 measm meas = {0};
+volatile gps_nav g_gps_nav = {0};
+volatile uint32_t g_gps_fix_ms = 0U;
 
 float g_launch_site[3] = {
   LAUNCH_SITE_LAT_DEFAULT, LAUNCH_SITE_LON_DEFAULT, LAUNCH_SITE_SEA_DEFAULT
@@ -135,10 +137,27 @@ static inline bool fetch_real_gps(kf_gps *buf)
   buf->sea = rfboard.coords_buf.z;
   buf->lon = rfboard.coords_buf.y;
   buf->lat = rfboard.coords_buf.x;
+  const gps_nav nav = *(const gps_nav *)&rfboard.nav_buf;
+  const uint64_t stamp = rfboard.stamp_ms;
 
   rfboard.updated = false;
 
   fc_unlock(&rfboard.rflock);
+
+  /* Fix age from the stamp, in network time (outside the router callback,
+   * which must not take the router again). Without network time, or an
+   * implausible age, the fix counts as read on arrival. */
+  const uint32_t now = now_ms();
+#ifdef TELEMETRY_ENABLED
+  const uint64_t unix_now = telemetry_unix_ms();
+#else
+  const uint64_t unix_now = 0ULL;
+#endif
+  uint32_t age = 0U;
+  if (stamp != 0ULL && unix_now >= stamp && unix_now - stamp <= GPS_STAMP_MAX_AGE_MS)
+    age = (uint32_t)(unix_now - stamp);
+  g_gps_nav = nav;
+  g_gps_fix_ms = now - age;
   return true;
 
 #else
@@ -158,6 +177,9 @@ static inline bool fetch_gps_data(kf_gps *buf)
   {
     if (!igt_gps_fix(&buf->sea, now_ms())) return false;
     timer_update(HeartbeatRF);
+    g_gps_fix_ms = now_ms();
+    g_gps_nav.fix_type = 3U;
+    g_gps_nav.h_acc = g_gps_nav.v_acc = g_gps_nav.s_acc = -1.0f;
     if (!rail_swapped) { real_rail = rfboard.rail; rfboard.rail = *buf; rail_swapped = 1U; }
     return true;
   }
@@ -202,7 +224,7 @@ validate_coords(const f_xyz *gps, size_t len, fu32 conf)
 }
 
 static inline SedsResult
-process_gps_packet(const uint8_t *data, size_t len)
+process_gps_packet(const uint8_t *data, size_t len, uint64_t stamp_ms)
 {
 #ifdef GPS_AVAILABLE
 
@@ -211,15 +233,27 @@ process_gps_packet(const uint8_t *data, size_t len)
   timer_update(HeartbeatRF);
 
   fu32 cfg = fetch_or(&g_conf, option(GPS_Available), Rlx);
-  /* Packet payloads are byte-aligned, not necessarily float-aligned. */
+  /* GPS_NAV (RF NAV-PVT): lat, lon, alt, vel_n, vel_e, vel_d, h_acc, v_acc,
+   * s_acc, fix_type, num_sv. GPS_DATA (RF firmware before GPS_NAV): lat,
+   * lon, alt only: velocity and accuracy unknown (-1), a fix (3). Packet
+   * payloads are byte-aligned, not necessarily float-aligned. */
   f_xyz coords;
-  if (data == NULL || len != sizeof(coords))
+  float rest[GPS_NAV_FLOATS - 3U] = {0.0f, 0.0f, 0.0f, -1.0f, -1.0f, -1.0f, 3.0f, 0.0f};
+  const bool nav = len == GPS_NAV_FLOATS * sizeof(float);
+  if (data == NULL || !(nav || len == sizeof(coords)))
   {
     fu32 rep = fc_mask(GPS_Malformed);
     thread_comm_send(rep, TX_NO_WAIT);
     return SEDS_ERR;
   }
   memcpy(&coords, data, sizeof(coords));
+  if (nav) memcpy(rest, data + sizeof(coords), sizeof(rest));
+  /* A 2D fix holds its altitude: no use to the estimator or the barometer
+   * anchor. The station still shows it (its own copy of the packet). */
+  if (!(rest[6] >= 3.0f && rest[6] <= 4.0f))
+  {
+    return SEDS_OK;
+  }
   fu32 rep = validate_coords(&coords, sizeof(coords), cfg);
 
   if (rep != fc_mask(GPS_Data_Code))
@@ -230,6 +264,15 @@ process_gps_packet(const uint8_t *data, size_t len)
 
   fc_lock(&rfboard.rflock);
   rfboard.coords_buf = coords;
+  rfboard.nav_buf.vel_n = rest[0];
+  rfboard.nav_buf.vel_e = rest[1];
+  rfboard.nav_buf.vel_d = rest[2];
+  rfboard.nav_buf.h_acc = rest[3];
+  rfboard.nav_buf.v_acc = rest[4];
+  rfboard.nav_buf.s_acc = rest[5];
+  rfboard.nav_buf.fix_type = (uint8_t)rest[6];
+  rfboard.nav_buf.num_sv = rest[7] >= 0.0f && rest[7] <= 255.0f ? (uint8_t)rest[7] : 0U;
+  rfboard.stamp_ms = stamp_ms;
   rfboard.updated = true;
   fc_concede(&rfboard.rflock);
   distribution_wake();
@@ -271,7 +314,10 @@ watch_for_gps_packets(fu32 conf, fu32 *acc, fu32 *ctr)
     rfboard.rail = meas.gps;
 
     /* The barometer's GPS anchor, on the pad only (baro_reference.h). */
-    if (baro_ref_gps(meas.gps.sea, now_ms(),
+    /* A fix whose reported vertical accuracy is poor does not move the
+     * anchor (unknown accuracy, NMEA: the gate in baro_ref_gps stands in). */
+    if ((g_gps_nav.v_acc < 0.0f || g_gps_nav.v_acc <= BARO_GPS_MAX_VACC_M) &&
+        baro_ref_gps(meas.gps.sea, now_ms(),
                      current() < Launch && !(conf & option(Launch_Requested))))
       log_metric(id "baro zero GPS alt dm", (fi32)(baro_gps.alt * 10.0f), true);
 
@@ -502,8 +548,10 @@ static SedsResult on_fc_packet_impl(const SedsPacketView *pkt, void *_)
       /* An older station write than the last applied one asks for nothing. */
       if (flight_state_cache_order(pkt, false)) return SEDS_OK;
       return implicit_postinit(pkt->payload, pkt->payload_len);
+    case SEDS_DT_GPS_NAV:
     case SEDS_DT_GPS_DATA:
-      return process_gps_packet(pkt->payload, pkt->payload_len);
+      return process_gps_packet(pkt->payload, pkt->payload_len,
+                                pkt->time_epoch != 0U ? pkt->timestamp : 0ULL);
     case SEDS_DT_FLIGHT_COMMAND:
       if (flight_cmd_repeat(pkt, false))
       {

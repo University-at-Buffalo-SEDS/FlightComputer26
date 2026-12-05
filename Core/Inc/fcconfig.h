@@ -124,6 +124,16 @@
 #define GPS_TOLER 1.41f
 #define GPS_RAIL_TOLER 0.05f
 
+/* GPS_NAV (RF NAV-PVT): 11 float32, see config/sedsnet.json. GPS_DATA: 3. */
+#define GPS_NAV_FLOATS 11U
+/* A packet stamp older than this is implausible: the fix counts as read on
+ * arrival instead (clock not settled, a stamp from another time base). */
+#define GPS_STAMP_MAX_AGE_MS 10000U
+/* Reported accuracies past which a fix does not drive the barometer anchor
+ * or the descent filter's altitude (-1, unknown under NMEA, passes). */
+#define BARO_GPS_MAX_VACC_M 8.0f
+#define GPS_MAX_VACC_M 15.0f
+
 
 /* Kalman */
 

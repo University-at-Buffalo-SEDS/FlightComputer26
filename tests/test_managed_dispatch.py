@@ -19,9 +19,10 @@ class ManagedDispatchTests(unittest.TestCase):
 typedef int SedsResult;
 enum {SEDS_PERMISSION_DENIED=-11, SEDS_OK=0, SEDS_HANDLER_ERROR=-9, SEDS_DT_HEARTBEAT=1,
  SEDS_DT_FLIGHT_STATE, SEDS_DT_GPS_DATA, SEDS_DT_FLIGHT_COMMAND,
- SEDS_DT_ASCENT_BIASES, SEDS_DT_AV_BAY_UNDERGLOW, SEDS_DT_FLIGHT_BUZZER, SEDS_DT_LAUNCH_SITE};
+ SEDS_DT_ASCENT_BIASES, SEDS_DT_AV_BAY_UNDERGLOW, SEDS_DT_FLIGHT_BUZZER, SEDS_DT_LAUNCH_SITE,
+ SEDS_DT_GPS_NAV};
 typedef struct {unsigned ty;const char *sender;size_t sender_len;
- const uint8_t *payload;size_t payload_len;} SedsPacketView;
+ const uint8_t *payload;size_t payload_len;uint64_t timestamp;uint16_t time_epoch;} SedsPacketView;
 static unsigned commands, heartbeats;
 static uint8_t board_recovery_managed_update_allowed(const SedsPacketView *p){return p!=NULL;}
 static volatile uint32_t g_reliable_refusal_count;
@@ -38,7 +39,7 @@ static bool flight_cmd_repeat(const SedsPacketView *p, bool remember){(void)p;(v
 static bool flight_state_cache_order(const SedsPacketView *p, bool remember){(void)p;(void)remember;return false;}
 
 static int implicit_postinit(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
-static int process_gps_packet(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
+static int process_gps_packet(const uint8_t*p,size_t n,uint64_t stamp){(void)p;(void)n;(void)stamp;return 0;}
 static int dispatch_flight_cmd(const uint8_t*p,size_t n){assert(p && n==1);commands++;return 42;}
 static int update_ascent_biases(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
 static int update_launch_site(const uint8_t*p,size_t n){(void)p;(void)n;return 0;}
@@ -66,6 +67,6 @@ int main(void){
 """
         with tempfile.TemporaryDirectory() as d:
             exe=Path(d)/'managed-dispatch'
-            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-parameter',
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-missing-field-initializers',
                 '-I',str(ROOT/'Core/Inc'),'-fsanitize=address,undefined','-x','c','-','-o',str(exe)],input=code,text=True,check=True)
             subprocess.run([str(exe)],check=True)

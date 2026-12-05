@@ -554,7 +554,14 @@ GPS_STUB = r'''
 typedef struct { float x, y, z; } f_xyz;
 typedef struct { float sea, lon, lat; } kf_gps;
 typedef struct { int lock; } spinlock;
-static struct { kf_gps rail; f_xyz coords_buf; spinlock rflock; bool updated; } rfboard;
+typedef struct { float vel_n, vel_e, vel_d, h_acc, v_acc, s_acc; uint8_t fix_type, num_sv; } gps_nav;
+static struct { kf_gps rail; f_xyz coords_buf; gps_nav nav_buf; uint64_t stamp_ms; spinlock rflock; bool updated; } rfboard;
+static volatile gps_nav g_gps_nav;
+static volatile uint32_t g_gps_fix_ms;
+#define GPS_STAMP_MAX_AGE_MS 10000U
+static uint64_t unix_now = 0;
+static uint64_t telemetry_unix_ms(void) { return unix_now; }
+#define TELEMETRY_ENABLED 1
 static bool simulated = true;
 static unsigned heartbeats, now = 1000;
 enum { HeartbeatRF };
@@ -575,12 +582,20 @@ int main(void)
   /* Replay: replayed fix, rail follows the replay's pad, real fix kept. */
   assert(fetch_gps_data(&out) && out.lat == 31.76f && out.sea == 950);
   assert(rfboard.rail.lat == 31.76f && heartbeats == 1 && rfboard.updated);
+  assert(g_gps_fix_ms == 1000 && g_gps_nav.fix_type == 3);  /* replayed: read now */
   assert(fetch_gps_data(&out) && rfboard.rail.lat == 31.76f);
-  /* Landed: real GPS again, real rail restored, the waiting real fix used. */
+  /* Landed: real GPS again, real rail restored, the waiting real fix used;
+   * its age comes from the packet stamp in network time. */
   simulated = false;
+  now = 5000; unix_now = 1700000000300ULL; rfboard.stamp_ms = 1700000000000ULL;
+  rfboard.nav_buf.v_acc = 2.5f; rfboard.nav_buf.fix_type = 3;
   assert(fetch_gps_data(&out) && out.lat == 31.71f && out.sea == 891);
+  assert(g_gps_fix_ms == 4700 && g_gps_nav.v_acc == 2.5f);
   assert(rfboard.rail.lat == 31.7f && rfboard.rail.sea == 890 && !rfboard.updated);
   assert(!fetch_gps_data(&out));
+  /* An implausible stamp (no settled clock): read on arrival. */
+  rfboard.updated = true; rfboard.stamp_ms = 5; now = 6000;
+  assert(fetch_gps_data(&out) && g_gps_fix_ms == 6000);
   return 0;
 }
 '''
