@@ -138,6 +138,37 @@
  *   12 s early on dead reckoning). */
 #define BARO_GPS_MAX_VACC_M 8.0f
 #define GPS_MAX_VACC_M 100.0f
+/* GPS vertical velocity (GPS_NAV vel_d, weighted by s_acc) as a filter
+ * measurement: in descent always (it is the only direct velocity there, and
+ * the constant-velocity descent filter otherwise lags a change of descent
+ * rate by about a second), in the ascent filter only in Coast below
+ * GPS_ASCENT_VEL_MAX_MPS (the receiver is at its best slow and unaccelerated;
+ * it sharpens the velocity Apogee is judged on). Each fix is used once, its
+ * innovation taken against the estimate at the fix time (state history),
+ * the correction applied now. Without GPS_NAV velocity (s_acc unknown, NMEA,
+ * older RF firmware, the IGT replay on the board) nothing changes. */
+#define GPS_VEL_MAX_SACC_MPS   2.0f    /* fixes reporting worse are not used */
+#define GPS_VEL_MIN_SIGMA_MPS  0.5f    /* sigma floor: vertical vs 3D accuracy, timing */
+#define GPS_VEL_LATENCY_MS     50U     /* solution epoch to arrival on the FC: output, the RF poll (25 ms), CAN */
+#define GPS_VEL_GATE_SIGMA     4.0f
+#define GPS_VEL_GATE_MIN_MPS   15.0f   /* a fresh filter (handover) must still take it */
+#define GPS_ASCENT_VEL_MAX_MPS 100.0f
+/* Cross-check while the barometer is trusted: the mean GPS vertical velocity
+ * over the last second against the barometer's own altitude trend over the
+ * same second (least squares). A receiver that disagrees by more than
+ * GPS_VEL_AGREE_MPS for GPS_VEL_DISAGREE_FIXES fixes running is not used
+ * until it agrees for GPS_VEL_REAGREE_FIXES (host replay: a receiver
+ * reporting 0.3 m/s but 3 m/s off otherwise held Landed 30 s late). */
+#define GPS_VEL_AGREE_MPS      2.5f
+/* ... plus this much time misalignment times the vehicle's acceleration:
+ * the fix latency is assumed (GPS_VEL_LATENCY_MS) and the barometer has its
+ * own lag, so near apogee (free fall, ~10 m/s^2) a 0.1-0.2 s misalignment
+ * is 1-2 m/s. Kept small so a biased receiver is still caught there. */
+#define GPS_VEL_AGREE_TIMING_S 0.15f
+#define GPS_VEL_WINDOW_MS      1000U
+#define GPS_VEL_DISAGREE_FIXES 10U
+#define GPS_VEL_REAGREE_FIXES  20U
+#define GPS_VEL_MIN_ALT_M      LANDED_MAX_ALT  /* under the main, not below this */
 
 
 /* Kalman */

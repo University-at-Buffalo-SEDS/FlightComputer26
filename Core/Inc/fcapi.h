@@ -52,6 +52,8 @@ void descent_predict(const float);
 void descent_update(void);
 void descent_update_z(const float *z);
 void descent_update_gps(const float *z, float alt_var);
+bool descent_update_velocity(float innovation, float var);
+bool ascent_update_velocity(float innovation, float var);
 void descent_hold(void);
 void descent_initialize(fu32);
 
@@ -78,6 +80,10 @@ extern measm meas;
  * time allows, else its arrival. */
 extern volatile gps_nav g_gps_nav;
 extern volatile uint32_t g_gps_fix_ms;
+/* The FC's own clock when the newest fix arrived: GPS velocity is timed from
+ * it (fcconfig.h GPS_VEL_LATENCY_MS), not from the network-time stamp, which
+ * carries any offset between the RF board's and the FC's network clocks. */
+extern volatile uint32_t g_gps_rx_ms;
 extern spinlock meas_locks[];
 
 /* What brought a descent step: a barometer sample, a GPS fix (outside

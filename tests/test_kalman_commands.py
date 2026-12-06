@@ -52,6 +52,12 @@ static float dt;
 static fu8 accum;
 static struct { float alt, vel; bool have, baro_was_ok; } imu_track;
 static struct { float sea; uint32_t moved_ms; bool seen; } gps_watch;
+static struct {
+  uint32_t fix_ms; bool seen;
+  bool distrusted; uint8_t streak;
+  uint32_t gps_t[16]; float gps_v[16]; uint8_t gps_head, gps_n;
+  uint32_t baro_t[32]; float baro_h[32]; uint8_t baro_head, baro_n;
+} gps_vel;
 static bool staged = true;
 static void thread_comm_ascent_stage(bool s) { staged = s; }
 static uint32_t now_ms(void) { return 4242U; }
@@ -69,6 +75,7 @@ int main(void)
   memset(&plaus, 0x5a, sizeof plaus);
   g_fc_sensor_fallback = 9; est_run = 77; dt = 0.04f; accum = 3;
   imu_track.have = true; imu_track.baro_was_ok = false; gps_watch.seen = true;
+  gps_vel.seen = true; gps_vel.distrusted = true; gps_vel.gps_n = 7; gps_vel.baro_n = 20;
   estimator_cancel_evaluation();
   for (unsigned k = 0; k < STATE_HISTORY; ++k) {
     assert(sv[k].gps.sea == 0.0f && sv[k].gps.lon == 0.0f && sv[k].gps.lat == 0.0f);
@@ -85,6 +92,8 @@ int main(void)
   assert(!memcmp(&plaus, &clean, sizeof plaus));
   assert(!g_fc_sensor_fallback && !est_run && dt == 0.0f && !accum && !staged);
   assert(!imu_track.have && imu_track.baro_was_ok && !gps_watch.seen);
+  /* The GPS velocity cross-check starts over: a new flight trusts the receiver again. */
+  assert(!gps_vel.seen && !gps_vel.distrusted && !gps_vel.gps_n && !gps_vel.baro_n);
   assert(last_imu_ms == 4242U && last_baro_ms == 4242U && last_step_ms == 4242U);
   return 0;
 }

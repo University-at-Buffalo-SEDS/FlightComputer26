@@ -32,7 +32,8 @@ typedef struct {float vel_n,vel_e,vel_d,h_acc,v_acc,s_acc; uint8_t fix_type,num_
 #define GPS_NAV_FLOATS 11U
 enum {SEDS_OK,SEDS_ERR,GPS_Malformed,GPS_Data_Code};
 static unsigned g_conf,reports;
-static struct {int rflock; f_xyz coords_buf; gps_nav nav_buf; uint64_t stamp_ms; bool updated;} rfboard;
+static struct {int rflock; f_xyz coords_buf; gps_nav nav_buf; uint64_t stamp_ms; uint32_t rx_ms; bool updated;} rfboard;
+static uint32_t now_ms(void) { return 777U; }
 static unsigned fetch_or(unsigned *p,unsigned v,int m){(void)m;unsigned old=*p;*p|=v;return old;}
 static unsigned thread_comm_send(unsigned v,int n){(void)n;assert(v==GPS_Malformed);reports++;return 0;}
 static unsigned validate_coords(const f_xyz *p,size_t n,unsigned cfg){(void)cfg;assert(n==12);assert(p->x==42.5f && p->y==-78.25f && p->z==123.0f);return GPS_Data_Code;}
@@ -53,7 +54,7 @@ int main(void){
         assert(process_gps_packet(bytes+offset,sizeof nav,1234)==SEDS_OK);
         assert(rfboard.updated && memcmp(&rfboard.coords_buf,&expected,sizeof(expected))==0);
         assert(rfboard.nav_buf.vel_d==-30.5f && rfboard.nav_buf.v_acc==2.5f && rfboard.nav_buf.s_acc==0.25f);
-        assert(rfboard.nav_buf.fix_type==3 && rfboard.nav_buf.num_sv==14 && rfboard.stamp_ms==1234);
+        assert(rfboard.nav_buf.fix_type==3 && rfboard.nav_buf.num_sv==14 && rfboard.stamp_ms==1234 && rfboard.rx_ms==777U);
     }
     /* A 2D (or no) fix is not used. */
     float twod[11]; memcpy(twod,nav,sizeof nav); twod[9]=2.0f;

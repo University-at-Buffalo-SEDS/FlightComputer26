@@ -66,6 +66,9 @@ static plaus_state plaus;
 static backup_dr dr;
 volatile uint8_t g_fc_sensor_fallback __attribute__((used, externally_visible));
 volatile uint32_t g_fc_backup_drogues __attribute__((used, externally_visible));
+/* GPS vertical velocity measurements taken / refused by the gate. */
+volatile uint32_t g_fc_gps_vel_used __attribute__((used, externally_visible));
+volatile uint32_t g_fc_gps_vel_gated __attribute__((used, externally_visible));
 #define GPS_FRESH_MS 2000U
 /* A GPS altitude that has not moved for this long is a held, stale fix. */
 #define GPS_STUCK_MS 2000U
@@ -80,6 +83,12 @@ static float dt;   /* the last filter step's */
  * the IMU alone: where it re-seats when the barometer turns implausible. */
 static struct { float alt, vel; bool have, baro_was_ok; } imu_track;
 static struct { float sea; uint32_t moved_ms; bool seen; } gps_watch;
+static struct {
+  uint32_t fix_ms; bool seen;
+  bool distrusted; uint8_t streak;                 /* the barometer cross-check */
+  uint32_t gps_t[16]; float gps_v[16]; uint8_t gps_head, gps_n;
+  uint32_t baro_t[32]; float baro_h[32]; uint8_t baro_head, baro_n;
+} gps_vel;
 
 static inline bool ekf_velocity_trusted(void) { return plaus_imu_ok(&plaus); }
 static inline bool barometer_trusted(void) { return plaus_baro_ok(&plaus); }
@@ -106,6 +115,7 @@ static inline void sensor_verdicts_reset(void)
   backup_dr_reset(&dr);
   last_imu_ms = last_baro_ms = last_step_ms = now_ms();
   gps_watch.seen = false;
+  memset(&gps_vel, 0, sizeof gps_vel);
   imu_track.have = false;
   imu_track.baro_was_ok = true;
 }
@@ -123,6 +133,100 @@ static inline bool gps_trusted(uint32_t t)
   const bool accurate = g_gps_nav.v_acc < 0.0f || g_gps_nav.v_acc <= GPS_MAX_VACC_M;
   return (uint32_t)(now_ms() - g_gps_fix_ms) < GPS_FRESH_MS && accurate &&
          (uint32_t)(t - gps_watch.moved_ms) < GPS_STUCK_MS;
+}
+
+/* A new GPS_NAV fix's vertical velocity as a measurement (fcconfig.h
+ * GPS_VEL_*): each fix once, fresh within the state history, with a usable
+ * reported speed accuracy. The innovation is taken against the filter's own
+ * velocity at the fix time (interpolated in the history, which holds the
+ * steps before this one), and the correction applied to the current state:
+ * a delayed fix compares like with like, so a deployment or apogee between
+ * the fix and now does not read as an error. */
+/* A trusted barometer sample, for the GPS velocity cross-check. */
+static void gps_vel_note_baro(uint32_t t, float alt)
+{
+  gps_vel.baro_t[gps_vel.baro_head] = t;
+  gps_vel.baro_h[gps_vel.baro_head] = alt;
+  gps_vel.baro_head = (uint8_t)((gps_vel.baro_head + 1U) % 32U);
+  if (gps_vel.baro_n < 32U) ++gps_vel.baro_n;
+}
+
+/* The barometer's altitude trend (least squares, m/s) and the mean GPS
+ * velocity over the GPS_VEL_WINDOW_MS ending at the newest fix; false if
+ * either has too few samples there. */
+static bool gps_vel_window(float *baro_v, float *gps_v)
+{
+  if (!gps_vel.gps_n) return false;
+  const uint32_t end = gps_vel.gps_t[(gps_vel.gps_head + 15U) % 16U];
+  const uint32_t start = end - GPS_VEL_WINDOW_MS;
+  float sg = 0.0f; unsigned ng = 0;
+  for (unsigned i = 0; i < gps_vel.gps_n; ++i)
+    if ((uint32_t)(gps_vel.gps_t[i] - start) <= GPS_VEL_WINDOW_MS) { sg += gps_vel.gps_v[i]; ++ng; }
+  float st = 0.0f, sh = 0.0f, stt = 0.0f, sth = 0.0f; unsigned nb = 0;
+  for (unsigned i = 0; i < gps_vel.baro_n; ++i)
+  {
+    const uint32_t rel = gps_vel.baro_t[i] - start;
+    if (rel > GPS_VEL_WINDOW_MS) continue;
+    const float x = (float)rel * 0.001f, y = gps_vel.baro_h[i];
+    st += x; sh += y; stt += x * x; sth += x * y; ++nb;
+  }
+  if (ng < 5U || nb < 12U) return false;
+  const float den = (float)nb * stt - st * st;
+  if (!(den > 1e-6f)) return false;
+  *baro_v = ((float)nb * sth - st * sh) / den;
+  *gps_v = sg / (float)ng;
+  return true;
+}
+
+static void gps_velocity_update(bool ascent)
+{
+  /* Not on the final approach or the ground: Landed wants |v| <= 1 m/s at
+   * rest, and a receiver's velocity error there buys nothing (host replay: a
+   * 2 m/s bias, inside the cross-check, held Landed 34 s late). */
+  if (!ascent && current() >= Reefing && svec(0).alt <= GPS_VEL_MIN_ALT_M) return;
+  /* Timed from the fix's arrival on the FC's own clock (not the network
+   * stamp, which carries any clock offset between the boards). */
+  const uint32_t fix_ms = g_gps_rx_ms;
+  const gps_nav nav = *(const gps_nav *)&g_gps_nav;
+  if (fix_ms != g_gps_rx_ms) return;             /* torn: the next step has it */
+  if (gps_vel.seen && fix_ms == gps_vel.fix_ms) return;
+  if (!(nav.s_acc > 0.0f && nav.s_acc <= GPS_VEL_MAX_SACC_MPS) || nav.fix_type < 3U || nav.fix_type > 4U)
+    return;
+  gps_vel.seen = true;
+  gps_vel.fix_ms = fix_ms;
+  gps_vel.gps_t[gps_vel.gps_head] = fix_ms;
+  gps_vel.gps_v[gps_vel.gps_head] = -nav.vel_d;
+  gps_vel.gps_head = (uint8_t)((gps_vel.gps_head + 1U) % 16U);
+  if (gps_vel.gps_n < 16U) ++gps_vel.gps_n;
+  /* With a trusted barometer, the receiver must agree with its trend; with
+   * the barometer out, the last verdict stands (GPS is then all there is). */
+  float baro_v, gps_v;
+  if (barometer_trusted() && gps_vel_window(&baro_v, &gps_v))
+  {
+    const float accel = dt > 0.0f ? fabsf(svec(0).vel - svec(STATE_HISTORY - 1).vel) / (dt * (float)(STATE_HISTORY - 1)) : 0.0f;
+    const bool agree = fabsf(gps_v - baro_v) <= GPS_VEL_AGREE_MPS + GPS_VEL_AGREE_TIMING_S * accel;
+    if (agree == gps_vel.distrusted) ++gps_vel.streak; else gps_vel.streak = 0U;
+    if (gps_vel.distrusted ? gps_vel.streak >= GPS_VEL_REAGREE_FIXES : gps_vel.streak >= GPS_VEL_DISAGREE_FIXES)
+    {
+      gps_vel.distrusted = !gps_vel.distrusted;
+      gps_vel.streak = 0U;
+      message(gps_vel.distrusted ? id "GPS velocity disagrees with the barometer: not used"
+                                 : id "GPS velocity agrees with the barometer again", false);
+      log_metric(id "GPS vel minus baro trend dm/s", (fi32)((gps_v - baro_v) * 10.0f), false);
+    }
+  }
+  if (gps_vel.distrusted) { ++g_fc_gps_vel_gated; return; }
+  const float step_ms = dt > 0.0f ? dt * 1000.0f : (float)EST_STEP_MS;
+  const float back = (float)(uint32_t)(now_ms() - fix_ms + GPS_VEL_LATENCY_MS) / step_ms;
+  if (!(back >= 0.0f) || back > (float)(STATE_HISTORY - 1)) return;   /* too old for the history */
+  const unsigned k = (unsigned)back;
+  const float f = back - (float)k;
+  const float then = k + 1U < STATE_HISTORY ? svec(k).vel * (1.0f - f) + svec(k + 1U).vel * f : svec(k).vel;
+  const float sigma = maxd(nav.s_acc, GPS_VEL_MIN_SIGMA_MPS);
+  const float innovation = -nav.vel_d - then;     /* vel_d is down-positive */
+  const bool used = ascent ? ascent_update_velocity(innovation, sigma * sigma)
+                           : descent_update_velocity(innovation, sigma * sigma);
+  if (used) ++g_fc_gps_vel_used; else ++g_fc_gps_vel_gated;
 }
 
 static inline void note_chutes(uint32_t t)
@@ -708,10 +812,14 @@ void estimator_ascent_update(bool fresh)
     svec(0).vel = imedsv.vel = imu_track.vel;
   }
   imu_track.baro_was_ok = baro_ok;
+  /* Late in the climb, slow: the GPS velocity sharpens the one Apogee is
+   * judged on (and bounds dead reckoning if the barometer is out). */
+  if (current() == Coast && fabsf(svec(0).vel) <= GPS_ASCENT_VEL_MAX_MPS) gps_velocity_update(true);
   /* A trustworthy altitude: a clean barometer, or the IMU's dead reckoning
    * while the barometer is out and the IMU is not suspect (capped). */
   if (usable && plaus_baro_clean(&plaus))
   {
+    gps_vel_note_baro(t, meas.baro.alt);
     backup_dr_trust(&dr, t, svec(0).alt, svec(0).vel, true);
     if (svec(0).alt >= BACKUP_ARM_ALT) backup_armed = 1U;
     imu_track.alt = svec(0).alt;
@@ -788,6 +896,8 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
   else if (in != EST_SILENT && plaus_baro_ok(&plaus))
   {
     descent_update();
+    if (in == EST_BARO) gps_vel_note_baro(t, meas.baro.alt);
+    gps_velocity_update(false);
     if (plaus_baro_clean(&plaus)) backup_dr_trust(&dr, t, svec(0).alt, svec(0).vel, true);
   }
   else if (gps_ok)
@@ -795,6 +905,7 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
     const float z[3] = { meas.gps.lon, meas.gps.lat, meas.gps.sea - LAUNCH_SITE_SEA };
     const float v_acc = g_gps_nav.v_acc;
     descent_update_gps(z, v_acc > 0.0f ? v_acc * v_acc : 0.0f);
+    gps_velocity_update(false);
     backup_dr_trust(&dr, t, svec(0).alt, svec(0).vel, true);
   }
   else

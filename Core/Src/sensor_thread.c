@@ -33,6 +33,7 @@ TX_THREAD sensor_thread;
 measm meas = {0};
 volatile gps_nav g_gps_nav = {0};
 volatile uint32_t g_gps_fix_ms = 0U;
+volatile uint32_t g_gps_rx_ms = 0U;
 
 float g_launch_site[3] = {
   LAUNCH_SITE_LAT_DEFAULT, LAUNCH_SITE_LON_DEFAULT, LAUNCH_SITE_SEA_DEFAULT
@@ -121,6 +122,10 @@ static inline bool operator_pyro_command(const SedsPacketView *pkt)
 
 /* GPS coordinates handling */
 
+/* The stamp-based fix age, averaged into the "GPS interval" report: a large
+ * one means the RF board's and the FC's network clocks disagree. */
+static uint32_t gps_age_sum, gps_age_n;
+
 static inline bool fetch_real_gps(kf_gps *buf)
 {
 #ifdef GPS_AVAILABLE
@@ -139,6 +144,7 @@ static inline bool fetch_real_gps(kf_gps *buf)
   buf->lat = rfboard.coords_buf.x;
   const gps_nav nav = *(const gps_nav *)&rfboard.nav_buf;
   const uint64_t stamp = rfboard.stamp_ms;
+  const uint32_t rx = rfboard.rx_ms;
 
   rfboard.updated = false;
 
@@ -158,6 +164,8 @@ static inline bool fetch_real_gps(kf_gps *buf)
     age = (uint32_t)(unix_now - stamp);
   g_gps_nav = nav;
   g_gps_fix_ms = now - age;
+  g_gps_rx_ms = rx;
+  gps_age_sum += age; ++gps_age_n;
   return true;
 
 #else
@@ -177,7 +185,7 @@ static inline bool fetch_gps_data(kf_gps *buf)
   {
     if (!igt_gps_fix(&buf->sea, now_ms())) return false;
     timer_update(HeartbeatRF);
-    g_gps_fix_ms = now_ms();
+    g_gps_fix_ms = g_gps_rx_ms = now_ms();
     g_gps_nav.fix_type = 3U;
     g_gps_nav.h_acc = g_gps_nav.v_acc = g_gps_nav.s_acc = -1.0f;
     if (!rail_swapped) { real_rail = rfboard.rail; rfboard.rail = *buf; rail_swapped = 1U; }
@@ -273,6 +281,7 @@ process_gps_packet(const uint8_t *data, size_t len, uint64_t stamp_ms)
   rfboard.nav_buf.fix_type = (uint8_t)rest[6];
   rfboard.nav_buf.num_sv = rest[7] >= 0.0f && rest[7] <= 255.0f ? (uint8_t)rest[7] : 0U;
   rfboard.stamp_ms = stamp_ms;
+  rfboard.rx_ms = now_ms();
   rfboard.updated = true;
   fc_concede(&rfboard.rflock);
   distribution_wake();
@@ -325,6 +334,11 @@ watch_for_gps_packets(fu32 conf, fu32 *acc, fu32 *ctr)
     {
       float avg = *(float *)acc / *(float *)ctr;
       log_metric(id "GPS interval", (fi32) avg, false);
+      if (gps_age_n)
+      {
+        log_metric(id "GPS stamp age ms", (fi32)(gps_age_sum / gps_age_n), false);
+        gps_age_sum = gps_age_n = 0U;
+      }
     }
   }
 

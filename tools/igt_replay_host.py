@@ -20,6 +20,16 @@ for its real duration. Deployments go to a dry-run stub.
 
     python3 tools/igt_replay_host.py <dir with IGT/*.CSV> [--json out.json] [--trace trace.csv]
 
+GPS velocity (GPS_NAV vel_d, fcconfig.h GPS_VEL_*): the IGT GPS files carry
+position only, so by default the replayed fixes report no velocity (s_acc
+-1, as under NMEA) and the filters run exactly as without it. With
+IGT_GPS_VEL=<csv with t_s and vz_mps columns> (e.g. the flight-profile
+truth), fixes arrive at 10 Hz through the whole flight with that vertical
+velocity plus Gaussian noise of IGT_GPS_SACC m/s (default 0.3, also the
+reported s_acc), arriving IGT_GPS_AGE_MS (default 0) after their epoch (the FC
+assumes GPS_VEL_LATENCY_MS, so this tests a delay it does not know);
+IGT_GPS_NOISE and IGT_GPS_BIAS make the receiver worse than it reports.
+
 Prints the FC state transitions, deployment times and the estimator's apogee
 against the replayed baro. Only what this tool stubs differs from the board:
 CPU timing (the real cycle is not instantaneous), sensor validation and
@@ -148,7 +158,7 @@ measm meas;
  * fields. IGT_GPS_VACC=<m> replays fixes with that reported vertical
  * accuracy (default 3 m; -1: unknown, as under NMEA) to exercise the gate. */
 volatile gps_nav g_gps_nav;
-volatile uint32_t g_gps_fix_ms;
+volatile uint32_t g_gps_fix_ms, g_gps_rx_ms;
 spinlock meas_locks[MEMS_Devices];
 volatile log_rates rates = { LOG_RATE_SD, LOG_RATE_GND };
 volatile fu32 local_time[Time_Users];
@@ -189,6 +199,7 @@ void fc_recovery_request_eval_stop(void) { if (rud_abort_t < 0) rud_abort_t = re
 #include "rud_detect.h"
 static rud_state shadow; static bool margins;
 extern volatile uint8_t g_fc_sensor_fallback; extern volatile uint32_t g_fc_backup_drogues;
+extern volatile uint32_t g_fc_gps_vel_used, g_fc_gps_vel_gated;
 static unsigned fallback_seen;
 static unsigned max_motion, max_pressure, max_joint; static float max_wxy, max_axy, max_rate;
 static void rud_shadow(fu32 conf)
@@ -254,14 +265,60 @@ static void parse_silent(const char *spec)
     if (spec) ++spec;
   }
 }
+/* IGT_GPS_VEL: a vertical-velocity series replayed as GPS_NAV vel_d. */
+static float *vel_t, *vel_v; static size_t vel_n; static float vel_sacc = 0.3f, vel_noise = -1.0f, vel_bias; static uint32_t vel_age;
+static uint32_t vel_rng = 0x12345678u;
+static float vel_gauss(void)
+{
+  float u = 0, v = 0;
+  while (u <= 1e-7f) { vel_rng = vel_rng * 1664525u + 1013904223u; u = (vel_rng >> 8) / 16777216.0f; }
+  vel_rng = vel_rng * 1664525u + 1013904223u; v = (vel_rng >> 8) / 16777216.0f;
+  return sqrtf(-2.0f * logf(u)) * cosf(6.2831853f * v);
+}
+static void vel_load(const char *path)
+{
+  FILE *f = fopen(path, "r"); char line[512]; int ct = -1, cv = -1;
+  if (!f || !fgets(line, sizeof line, f)) { printf("IGT_GPS_VEL: cannot read %s\n", path); exit(5); }
+  int col = 0; for (char *tok = strtok(line, ",\r\n"); tok; tok = strtok(NULL, ",\r\n"), ++col) {
+    if (!strcmp(tok, "t_s")) ct = col; if (!strcmp(tok, "vz_mps")) cv = col; }
+  if (ct < 0 || cv < 0) { printf("IGT_GPS_VEL: needs t_s and vz_mps columns\n"); exit(5); }
+  size_t cap = 4096; vel_t = malloc(cap * sizeof *vel_t); vel_v = malloc(cap * sizeof *vel_v);
+  while (fgets(line, sizeof line, f)) {
+    float t = 0, v = 0; col = 0;
+    for (char *tok = strtok(line, ",\r\n"); tok; tok = strtok(NULL, ",\r\n"), ++col) {
+      if (col == ct) t = strtof(tok, NULL); if (col == cv) v = strtof(tok, NULL); }
+    if (vel_n == cap) { cap *= 2; vel_t = realloc(vel_t, cap * sizeof *vel_t); vel_v = realloc(vel_v, cap * sizeof *vel_v); }
+    vel_t[vel_n] = t; vel_v[vel_n++] = v;
+  }
+  fclose(f);
+}
+static bool vel_at(double t, float *v)
+{
+  if (!vel_n || t < vel_t[0] || t > vel_t[vel_n - 1]) return false;
+  size_t lo = 0, hi = vel_n - 1;
+  while (hi - lo > 1) { const size_t mid = (lo + hi) / 2; if (vel_t[mid] <= t) lo = mid; else hi = mid; }
+  const float f = vel_t[hi] > vel_t[lo] ? (float)((t - vel_t[lo]) / (vel_t[hi] - vel_t[lo])) : 0.0f;
+  *v = vel_v[lo] + f * (vel_v[hi] - vel_v[lo]);
+  return true;
+}
+
 int main(int argc, char **argv)
 {
   parse_silent(getenv("IGT_SILENT"));
   {
     const char *vacc = getenv("IGT_GPS_VACC");
     g_gps_nav.fix_type = 3U; g_gps_nav.num_sv = 12U;
-    g_gps_nav.h_acc = 2.0f; g_gps_nav.s_acc = 0.3f;
+    g_gps_nav.h_acc = 2.0f; g_gps_nav.s_acc = -1.0f;
     g_gps_nav.v_acc = vacc ? (float)atof(vacc) : 3.0f;
+    const char *vel = getenv("IGT_GPS_VEL"), *sacc = getenv("IGT_GPS_SACC"), *age = getenv("IGT_GPS_AGE_MS");
+    if (vel && *vel) vel_load(vel);
+    if (sacc) vel_sacc = (float)atof(sacc);
+    if (age) vel_age = (uint32_t)atoi(age);
+    /* A receiver worse than it reports: IGT_GPS_NOISE (m/s, default the
+     * reported s_acc) and a constant IGT_GPS_BIAS (m/s, up positive). */
+    const char *noise = getenv("IGT_GPS_NOISE"), *bias = getenv("IGT_GPS_BIAS");
+    if (noise) vel_noise = (float)atof(noise);
+    if (bias) vel_bias = (float)atof(bias);
   }
   snprintf(igt_root, sizeof igt_root, "%s", argv[1]);
   margins = getenv("IGT_RUD_MARGINS") != NULL;
@@ -270,7 +327,7 @@ int main(int argc, char **argv)
     g_launch_site[2] = strtof(argv[5], NULL);
   }
   trace = argc > 2 && argv[2][0] ? fopen(argv[2], "w") : NULL;
-  if (trace) fprintf(trace, "t_s,state,alt,vel,baro_alt,q0,q1,q2,q3\n");
+  if (trace) fprintf(trace, "t_s,state,alt,vel,baro_alt,q0,q1,q2,q3,gps_vel\n");
   kfpool_buf = _sbrk(16 + KF_POOL_SIZE);
   host_now = 1000;
   if (!igt_command(IGT_CMD_ENTER, true, false)) return 2;
@@ -311,6 +368,17 @@ int main(int argc, char **argv)
     /* The DMA callbacks replace every real sample with the replay. */
     const bool baro_due = host_now % BARO_PERIOD_MS == 0U;
     if (baro_due) igt_override_baro(b, host_now);
+    /* GPS_NAV velocity at 10 Hz (the RF board's NAV-PVT rate), whatever the
+     * estimator is doing: the sensor thread stores fixes independently. */
+    if (vel_n && host_now % 100U == 0U && !silent(SIL_GPS)) {
+      float v;
+      if (vel_at(replay_s() - vel_age / 1000.0, &v)) {
+        g_gps_nav.vel_d = -(v + vel_bias + (vel_noise >= 0.0f ? vel_noise : vel_sacc) * vel_gauss());
+        g_gps_nav.s_acc = vel_sacc;
+        g_gps_fix_ms = host_now - vel_age;
+        g_gps_rx_ms = host_now;             /* it arrives now, IGT_GPS_AGE_MS after its epoch */
+      }
+    }
     if (!igt_sim_running() && end_after == 0) end_after = host_now + 6000;
     if (end_after && host_now >= end_after) break;
     if (replay_s() > 1500) break;
@@ -337,7 +405,7 @@ int main(int argc, char **argv)
         meas.gps.lon = fabsf(fix.lon - rail.lon);
         meas.gps.lat = fabsf(fix.lat - rail.lat);
         timer_update(HeartbeatRF);
-        g_gps_fix_ms = host_now;
+        if (!vel_n) g_gps_fix_ms = g_gps_rx_ms = host_now;
       }
     }
     const ULONG done = arrived & request;
@@ -357,8 +425,9 @@ int main(int argc, char **argv)
     const kf_svec *s = &svec(1);
     if (s->alt > max_alt) { max_alt = s->alt; max_alt_t = replay_s(); }
     if (s->vel > max_vel) { max_vel = s->vel; max_vel_t = replay_s(); }
-    if (trace) fprintf(trace, "%.3f,%u,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f\n", replay_s(), (unsigned)current(),
-                       s->alt, s->vel, meas.baro.alt, qv.q0, qv.rho1, qv.rho2, qv.rho3);
+    if (trace) fprintf(trace, "%.3f,%u,%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%.3f\n", replay_s(), (unsigned)current(),
+                       s->alt, s->vel, meas.baro.alt, qv.q0, qv.rho1, qv.rho2, qv.rho3,
+                       g_gps_nav.s_acc > 0 ? -g_gps_nav.vel_d : 0.0f);
     state now = current();
     while (last < now) { ++last; times[last] = replay_s(); }
   }
@@ -371,9 +440,9 @@ int main(int argc, char **argv)
   for (unsigned i = Launch; i < Flight_States; ++i) printf("\"%s_s\": %.3f, ", names[i], times[i]);
   printf("\"drogue_s\": %.3f, \"drogue_est_alt_m\": %.2f, \"main_s\": %.3f, \"main_est_alt_m\": %.2f, "
          "\"est_apogee_m\": %.2f, \"est_apogee_s\": %.3f, \"est_max_vel_mps\": %.2f, \"est_max_vel_s\": %.3f, "
-         "\"kf_deviations\": %d, \"igt_mode\": %u, \"igt_reason\": %u}\n",
+         "\"kf_deviations\": %d, \"gps_vel_used\": %u, \"gps_vel_gated\": %u, \"igt_mode\": %u, \"igt_reason\": %u}\n",
          drogue_t, drogue_alt, main_t, main_alt, max_alt, max_alt_t, max_vel, max_vel_t,
-         (int)sm.kf_deviations, (unsigned)((igt_health_bits() >> 4) & 7U), (unsigned)((igt_health_bits() >> 12) & 15U));
+         (int)sm.kf_deviations, (unsigned)g_fc_gps_vel_used, (unsigned)g_fc_gps_vel_gated, (unsigned)((igt_health_bits() >> 4) & 7U), (unsigned)((igt_health_bits() >> 12) & 15U));
   if (trace) fclose(trace);
   return 0;
 }

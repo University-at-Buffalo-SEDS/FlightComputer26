@@ -496,6 +496,38 @@ void descent_update_gps(const float *z, float alt_var)
 }
 
 
+/* A scalar measurement of the vertical velocity (state index 'iv' of an
+ * n-state filter): innovation y (already formed against the estimate at the
+ * measurement's time), variance var. Gated at GPS_VEL_GATE_SIGMA sigma, never
+ * tighter than GPS_VEL_GATE_MIN_MPS. Applied to the current posterior. */
+static bool scalar_velocity_update(float *P, unsigned n, unsigned iv, float *x,
+                                   float y, float var)
+{
+  const float s = P[iv * n + iv] + var;
+  if (!(s > 0.0f) || !(var > 0.0f)) return false;
+  const float gate = GPS_VEL_GATE_SIGMA * GPS_VEL_GATE_SIGMA * s;
+  if (y * y > gate && y * y > GPS_VEL_GATE_MIN_MPS * GPS_VEL_GATE_MIN_MPS) return false;
+  float k[MAX_STATE], row[MAX_STATE];
+  for (unsigned i = 0; i < n; ++i) { k[i] = P[i * n + iv] / s; row[i] = P[iv * n + i]; }
+  for (unsigned i = 0; i < n; ++i)
+  {
+    x[i] += k[i] * y;
+    for (unsigned j = 0; j < n; ++j) P[i * n + j] -= k[i] * row[j];
+  }
+  return true;
+}
+
+bool descent_update_velocity(float innovation, float var)
+{
+  return scalar_velocity_update(&DKF_P[0][0], DKF_STATE, DKF_STATE - 1, dkf_view(&svec(0)), innovation, var);
+}
+
+bool ascent_update_velocity(float innovation, float var)
+{
+  return scalar_velocity_update(&EKF_P[0][0], EKF_STATE, 1, ekf_view(&svec(0)), innovation, var);
+}
+
+
 /* Ascent (extended) KF.
  * Implementer's notes:
  *    1. Uses mxa to store Omega (quaternion propagation)

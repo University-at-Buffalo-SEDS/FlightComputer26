@@ -223,6 +223,7 @@ typedef struct rf_distribution_block {
   volatile f_xyz coords_buf;
   volatile gps_nav nav_buf;
   volatile uint64_t stamp_ms;   /* packet timestamp: network ms the fix was read */
+  volatile uint32_t rx_ms;      /* now_ms() the packet arrived (FC clock) */
   spinlock rflock;
   volatile bool updated;
 } rf_receiver;
