@@ -33,7 +33,7 @@ static unsigned ground_pulses;static SedsResult pulse_ground(void){++ground_puls
 static SedsResult implicit_postinit(const uint8_t*p,size_t n){assert(p&&n==1);states++;return SEDS_OK;}
 /* sensor_thread.c operator Deploy/Expand selector (compat bytes 13/14); this matrix sends ordinary commands. */
 static bool operator_pyro_command(const SedsPacketView*p){return p->ty==SEDS_DT_FLIGHT_COMMAND&&p->payload&&p->payload_len==1&&(p->payload[0]==13||p->payload[0]==14);}
-static SedsResult process_gps_packet(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_HANDLER_ERROR;}
+static SedsResult process_gps_packet(const uint8_t*p,size_t n,uint64_t stamp){(void)p;(void)n;(void)stamp;return SEDS_HANDLER_ERROR;}
 static SedsResult dispatch_flight_cmd(const uint8_t*p,size_t n){assert(p&&n==1);commands++;return SEDS_OK;}
 static SedsResult update_ascent_biases(const uint8_t*p,size_t n){assert(p&&n==1);biases++;return SEDS_OK;}
 static SedsResult update_launch_site(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_OK;}

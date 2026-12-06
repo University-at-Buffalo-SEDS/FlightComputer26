@@ -35,7 +35,7 @@ static void log_metric(const char*name,fi32 value,bool important){(void)name;(vo
 static UINT thread_comm_send_network(uint32_t message){assert(!queued);queued=true;queued_message=(fc_msg)message;g_last_network_flight_command_msg=(fc_msg)message;return TX_SUCCESS;}
 static SedsResult pulse_ground(void){return SEDS_OK;}
 static SedsResult implicit_postinit(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_HANDLER_ERROR;}
-static SedsResult process_gps_packet(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_HANDLER_ERROR;}
+static SedsResult process_gps_packet(const uint8_t*p,size_t n,uint64_t stamp){(void)p;(void)n;(void)stamp;return SEDS_HANDLER_ERROR;}
 static SedsResult update_ascent_biases(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_HANDLER_ERROR;}
 static SedsResult update_launch_site(const uint8_t*p,size_t n){(void)p;(void)n;return SEDS_OK;}
 #include "ground_heartbeat_owner.h"
