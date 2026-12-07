@@ -287,8 +287,7 @@ static void sd_service_events(bool draining)
 {
     static const char *const labels[] = {
         "launch_detected", "pyro_gpio_high", "pyro_gpio_low",
-        "pyro_rejected", "pyro_already_active", "launch_accepted",
-        "pyro_dry_run"
+        "pyro_rejected", "pyro_already_active", "launch_accepted"
     };
     fc_sd_event event;
     for (unsigned n = 0U; n < 32U && fc_sd_peek_event(&event); ++n)

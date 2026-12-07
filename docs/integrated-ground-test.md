@@ -11,17 +11,15 @@ The ground-test code is compiled only into a dedicated image. Build it with:
 python3 build.py build --release --ground-test
 ```
 
-For the thrust source (GS doc section 13) build the other ground-test image
-instead:
+It has both replay sources: the SD-card CSVs (`IGT_Enter`) and the thrust
+source (`IGT_Thrust`, GS doc section 13), which flies the burn from the
+stand's thrust and takes the rest of the flight from the CSVs when the card
+has them. `--ground-test-thrust` is an alias of `--ground-test`.
 
-```sh
-python3 build.py build --release --ground-test-thrust
-```
-
-which adds `-DIGT_THRUST=ON` (`FC_GT_THRUST=1`). The replay source is a
-compile-time constant (`src` in `ground_test.c`), so each image compiles the
-other source out: the two do not fit the flash together (the CSV image has
-about 1.6 KB free).
+A ground test fires the real recovery pyros at the deployment events: that
+is its point. There is no dry-run (the retired `IGT_Live_Pyro` /
+`IGT_Dry_Run`, compat 30/31, are refused); the arming checks, the watchdog
+record and Abort are the flight's.
 
 This passes `-DINTEGRATED_GROUND_TEST=ON`, which defines `FC_GROUND_TEST=1`.
 Every other build passes OFF explicitly. A flight image contains none of the
@@ -82,6 +80,25 @@ this change; slot A 465,920 B):
 | `--ground-test-thrust` | 465,576 B | 344 B | 254,344 B |
 
 The thrust source with the CSV replay in one image overflowed by 3.1 KB.
+To make one image fit:
+
+- FileX's fault-tolerant journal is no longer built (both images): it was
+  compiled in but never enabled (no `fx_fault_tolerant_enable` call). Its
+  write-through behaviour stays (`FX_FAULT_TOLERANT`, `FX_FAULT_TOLERANT_DATA`
+  in `FileX/App/fx_user.h`: every file write flushes its data sectors and
+  directory updates flush the FAT), so the card sees the same writes. Local
+  paths (`FX_NO_LOCAL_PATH`), never used, are off too.
+- The ground-test image maps the ThreadX and FileX APIs straight to their
+  services (`TX_DISABLE_ERROR_CHECKING`, `FX_DISABLE_ERROR_CHECKING`, CMake
+  for that image only; about 3 KB): the checks only turn a misused call into
+  an error code. The flight image keeps them.
+
+Release, against SEDSnet main d58f5eb (slot A 465,920 B):
+
+| Image | FLASH | Free |
+| --- | --- | --- |
+| flight (default) | 454,372 B (−3,760 B) | 11,548 B |
+| `--ground-test` (CSV replay and thrust source) | 462,680 B | 3,240 B |
 
 ## Pieces
 
@@ -92,8 +109,8 @@ The thrust source with the CSV replay in one image overflowed by 3.1 KB.
 | `Core/Src/sensor_dma.c` | Replaces fresh IMU/baro samples while the replay runs; the real raw rows still go to SD |
 | `Core/Src/sensor_thread.c` | Replayed GPS and the rail swap; `SIM_SAMPLE` for replayed IMU/baro; real values on the normal types |
 | `Core/Src/estimator_thread.c` | `SIM_SAMPLE` for estimator outputs during the replay; Landed ends it |
-| `Core/Src/control_thread.c` | `IGT_Enter`, `IGT_Live_Pyro`, `IGT_Dry_Run`, `IGT_Exit` (compat 29–32); replay start at Launch acceptance |
-| `Core/Src/deployment_pulse.c` | Dry-run gate; every Stop/reset path calls `igt_stop()` |
+| `Core/Src/control_thread.c` | `IGT_Enter`, `IGT_Exit` (compat 29, 32; 30 and 31 retired); replay start at Launch acceptance |
+| `Core/Src/deployment_pulse.c` | Every Stop/reset path calls `igt_stop()`; the pulses drive the real outputs in a ground test too |
 | `Core/Src/fc_watchdog_recovery.c` | No checkpoint while the mode is on, so a reset cannot resume a replayed flight |
 | `Core/Src/board_health.c` | BOARD_HEALTH word 14 bits 4..15 (bit 7: this is the ground-test image, sent from boot); word 6 bit 29: SD read service present; bits 30..31: SD not ready / retry pending (both images) |
 | `Core/Src/sensor_thread.c` (`update_launch_site`) | `LAUNCH_SITE`: the station sets the GPS acceptance centre on the pad and the FC echoes it (both images) |
@@ -138,15 +155,19 @@ The full design, wire format and procedure are in the GS doc, section 13.
 In the FC:
 
 - `IGT_Thrust` (compat 37) takes the mode to `Validating` with the thrust
-  source selected (`src` in `ground_test.c`); the SD task then reads no card.
-  The telemetry task stores the station's config and predicted curve
+  source selected (`src` in `ground_test.c`). `Ready` waits for two parts:
+  the SD task validates and primes the CSVs (none on the card, or no card,
+  is fine: the thrust flight then has no texture; a bad set faults), and the
+  telemetry task stores the station's config and predicted curve
   (`gtt_packet`, only while `Validating`, or a new session in `Ready`, which
-  goes back to `Validating`) and moves the mode to `Ready` when the curve is
-  complete. Launch from `Ready` is a compare-exchange to `Sim`, so an upload
+  goes back to `Validating`) until the curve is complete. Launch from `Ready` is a compare-exchange to `Sim`, so an upload
   that arrives at the same moment cannot change the config under the flight.
-- In `Sim` the replay hooks call `gtt_accl`/`gtt_gyro`/`gtt_baro`/`gtt_gps`
-  instead of the CSV rings. The integrator steps at 2 ms on the delayed
-  timeline (FC Launch − 1.0 s): thrust from the live table (128 batches,
+- In `Sim` the replay hooks call `gtt_accl`/`gtt_gyro`/`gtt_baro`/`gtt_gps`:
+  the thrust flight gives the vertical acceleration, the barometer and the
+  GPS height; the CSVs, when present, give the lateral acceleration, the
+  gyro and the GPS ground track, played on the same delayed timeline. The
+  integrator steps at 2 ms on that timeline (FC Launch − the station's
+  playback delay, 2.0 s): thrust from the live table (128 batches,
   written once each by the telemetry task and published by an atomic bit),
   a missing batch filled from the predicted curve (64 batches) scaled to
   the last live sample, and the predicted curve for good after ten missing
@@ -156,15 +177,16 @@ In the FC:
   holds the vehicle until thrust exceeds its weight. RAM: about 4 KB.
 - Real motion (`Sim` only): a 0.5 s per-axis low-pass of the real
   accelerometer above 3 g for 0.3 s, or the real barometer above 100 m for
-  0.5 s, ends the thrust flight at once: `Fault`, reason 9, LIVE PYRO set so
-  the real pyro outputs follow the real flight, real sensors from then on.
-- The pyro gate, Stop/Abort (`igt_stop` also stops the thrust source),
-  watchdog checkpoint rules and `SIM_SAMPLE` publication are the CSV
-  replay's, unchanged.
+  0.5 s, ends the thrust flight at once: `Fault`, reason 9, real sensors from
+  then on (BOARD_HEALTH bit 8, pyros live, stays set: the outputs follow the
+  real flight).
+- Stop/Abort (`igt_stop` also stops the thrust source), the watchdog
+  checkpoint rules and `SIM_SAMPLE` publication are the CSV replay's.
 - `tests/test_ground_test_thrust.py` compiles `ground_test.c` with
   `ground_test_thrust.c` on the host: upload gates, the vacuum flight against
   the closed form, landing under the canopies, the 1 s delay, batches lost
   mid-burn filled from the prediction, fallback for good when the stream is
   late or stops (apogee within 2 % of the live flight), no fallback for
   losses before the predicted ignition, vibration
-  that must not drop it, the real-motion drop, the hang-fire end.
+  that must not drop it, the real-motion drop, the hang-fire end, and the
+  CSV texture (lateral acceleration, gyro, GPS track) with the thrust flight.

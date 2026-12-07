@@ -58,6 +58,9 @@ enum gtt_event { GTT_EV_NONE, GTT_EV_REAL_MOTION, GTT_EV_ENDED };
 uint8_t igt_mode_now(void);
 bool igt_mode_cas(uint8_t from, uint8_t to);
 void igt_fail(uint8_t why, const char *text);
+/* Ready waits for both parts: the CSVs (or none) and the thrust upload. */
+void igt_part_done(uint8_t part);
+void igt_part_clear(uint8_t part);
 
 /* Recovery task: IgtThrust accepted (tables cleared, waiting for the
  * upload), and any exit, Stop or Abort. */
@@ -74,6 +77,8 @@ void gtt_gyro(float v[3]);
 int gtt_baro(float v[3], const float real[3], uint32_t now);
 /* {lat, lon, alt_msl} of the synthetic vehicle (straight up over the pad). */
 void gtt_gps(float fix[3], uint32_t now);
+/* The playback delay (ms) the upload set. */
+uint32_t gtt_delay_ms(void);
 /* Telemetry task: the GT_THRUST_STATUS payload when one is due. */
 bool gtt_status(uint8_t out[GTT_STATUS_BYTES], uint32_t now);
 

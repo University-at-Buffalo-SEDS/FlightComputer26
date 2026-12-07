@@ -5,7 +5,7 @@ Compiles the actual ground_test.c against a host port whose "SD card" is a
 temporary directory, and the actual deployment_pulse.c pyro gate and the
 sensor_thread.c GPS wrapper against small stubs. Covers CSV parsing and
 validation, interpolation, end of data, the mode gates (replay only after a
-validated pre-Launch entry and at rest), dry-run versus LIVE PYRO, Stop/reset
+validated pre-Launch entry and at rest), the live pyro outputs, Stop/reset
 back to Off, the GPS switch to real at landing, and that a flight image
 cannot reach any of it.
 """
@@ -136,10 +136,11 @@ static void scenario_flight(void)
   /* Off: nothing is replaced. */
   memcpy(a, rest_a, sizeof a);
   igt_override_accl(a, 5);
-  assert(a[2] == rest_a[2] && !igt_sim_running() && !igt_pyro_dry());
+  assert(a[2] == rest_a[2] && !igt_sim_running() && !(igt_health_bits() & IGT_HEALTH_LIVE));
   assert(!igt_launch(5, rest_a, rest_g, 0.0f, seed));
   enter_and_validate();
-  assert(mode_now() == IGT_READY && logged("IGT CSV ok") && igt_pyro_dry());
+  assert(mode_now() == IGT_READY && logged("IGT CSV ok") && logged("pyros live"));
+  assert(igt_health_bits() & IGT_HEALTH_LIVE);
   /* Before Launch the replay is not used. */
   memcpy(b, (float[3]){0.5f, 101000.0f, 20.0f}, sizeof b);
   igt_override_baro(b, 100);
@@ -178,7 +179,6 @@ static void scenario_flight(void)
   assert(near(igt_last_sample[IGT_KIND_ASCENT][1], 20.001f));
   /* Exit is refused while the replay runs. */
   assert(!igt_command(IGT_CMD_EXIT, true, true) && mode_now() == IGT_SIM);
-  assert(!igt_command(IGT_CMD_LIVE_PYRO, false, true));
   assert(!igt_command(IGT_CMD_ENTER, true, true));
   /* Landed: replay off, GPS back to real. */
   igt_landed();
@@ -198,20 +198,17 @@ static void scenario_gates(void)
   assert(!igt_command(IGT_CMD_ENTER, false, false) && mode_now() == IGT_OFF);
   assert(reason_now() == IGT_E_REFUSED && logged("not on the pad"));
   assert(!igt_command(IGT_CMD_ENTER, true, true) && mode_now() == IGT_OFF);
-  assert(!igt_command(IGT_CMD_LIVE_PYRO, true, false));
+  /* The retired LIVE PYRO / dry-run slots do nothing. */
+  assert(!igt_command(IGT_CMD_RETIRED_LIVE_PYRO, true, false));
+  assert(!igt_command(IGT_CMD_RETIRED_DRY_RUN, true, false));
   assert(igt_command(IGT_CMD_ENTER, true, false));
-  /* LIVE PYRO only once validated; Launch before validation: no replay. */
-  assert(!igt_command(IGT_CMD_LIVE_PYRO, true, false));
+  /* Launch before validation: no replay. */
   assert(!igt_launch(10, rest_a, rest_g, 0.0f, seed));
   assert(mode_now() == IGT_FAULT && reason_now() == IGT_E_REFUSED && !igt_sim_running());
-  /* Re-enter, validate, arm LIVE, back to dry-run. */
+  /* Re-enter and validate: the pyros are live (bit 8) whenever the mode is on. */
   assert(igt_command(IGT_CMD_ENTER, true, false));
   igt_sd_service();
-  assert(mode_now() == IGT_READY && igt_pyro_dry());
-  assert(igt_command(IGT_CMD_LIVE_PYRO, true, false) && !igt_pyro_dry());
-  assert(igt_health_bits() & IGT_HEALTH_LIVE);
-  assert(!igt_command(IGT_CMD_LIVE_PYRO, true, true)); /* not after Launch */
-  assert(igt_command(IGT_CMD_DRY_RUN, false, true) && igt_pyro_dry());
+  assert(mode_now() == IGT_READY && (igt_health_bits() & IGT_HEALTH_LIVE));
   /* Not at rest: tilted, spinning or above the pad. */
   assert(!igt_launch(10, (float[3]){0, 0, 14.0f}, rest_g, 0.0f, seed));
   assert(mode_now() == IGT_FAULT && reason_now() == IGT_E_MOVING);
@@ -224,10 +221,9 @@ static void scenario_gates(void)
   assert(!igt_launch(10, rest_a, rest_g, 25.0f, seed) && reason_now() == IGT_E_MOVING);
   /* Stop/Abort/reset to Startup ends a running replay. */
   assert(igt_command(IGT_CMD_ENTER, true, false)); igt_sd_service();
-  assert(igt_command(IGT_CMD_LIVE_PYRO, true, false));
   assert(igt_launch(1000, rest_a, rest_g, 0.0f, seed) && igt_sim_running());
   igt_stop();
-  assert(mode_now() == IGT_OFF && !igt_sim_running() && !igt_pyro_dry());
+  assert(mode_now() == IGT_OFF && !igt_sim_running());
   assert(!(igt_health_bits() & IGT_HEALTH_LIVE));
   memcpy(a, rest_a, sizeof a);
   igt_override_accl(a, 1500);
@@ -238,16 +234,16 @@ static void scenario_gates(void)
   printf("gates ok\n");
 }
 
-/* No real-motion override: a ground-test image cannot be launched for real
- * (the station latches Launch closed in the flight modes), so a high real
- * barometer neither ends the replay nor arms the pyros. */
+/* No real-motion override for the CSV replay: a ground-test image cannot be
+ * launched for real (the station latches Launch closed in the flight modes),
+ * so a high real barometer does not end the replay. */
 static void scenario_no_motion_override(void)
 {
   float a[3], g[3], b[3], seed[3];
   enter_and_validate();
-  assert(igt_launch(0, rest_a, rest_g, 0.0f, seed) && igt_pyro_dry());
+  assert(igt_launch(0, rest_a, rest_g, 0.0f, seed));
   for (uint32_t t = 10; t <= 2000; t += 10) cycle(t, a, g, b, 600.0f);
-  assert(igt_sim_running() && igt_pyro_dry() && mode_now() == IGT_SIM);
+  assert(igt_sim_running() && mode_now() == IGT_SIM);
   assert(near(b[0], 20.0f)); /* replayed alt = t/100 at t = 2000 ms */
   printf("no motion override ok\n");
 }
@@ -479,8 +475,7 @@ PULSE_STUB = r'''
 #define option(x) (x)
 #define TX_TIMER_TICKS_PER_SECOND 1000
 atomic_uint_fast32_t g_conf;
-static unsigned mask, co2, reef, records, stops, dry_notes;
-static bool dry = true;
+static unsigned mask, co2, reef, records, stops;
 static struct { uint32_t ODR; } gpio;
 #define PYRO_PORT (&gpio)
 #define CO2_PIN 1U
@@ -500,40 +495,28 @@ static void reef_low(void) { reef = 0; }
 static void HAL_SuspendTick(void) {}
 static unsigned HAL_GetTick(void) { return 0; }
 static void HAL_IncTick(void) {}
-static bool igt_pyro_dry(void) { assert(mask); return dry; }
-static void igt_note_dry(bool r) { assert(mask); dry_notes |= r ? 2U : 1U; }
-static void igt_stop(void) { assert(mask); ++stops; dry = false; }
+static void igt_stop(void) { assert(mask); ++stops; }
 '''
 
 PULSE_MAIN = r'''
 int main(void)
 {
-  /* Dry-run: no GPIO, no watchdog journal entry, no asserted bit, but the
-   * state machine sees the deployment and the SD log records it. */
+  /* A ground test fires the real outputs, as in flight: GPIO high, the
+   * watchdog journal entry and the asserted bits (no dry-run any more). */
   deployment_pulse_start(false, false);
+  assert(co2 && records == 1 && (g_conf & (Parachute_Deployed | CO2_Asserted)));
   deployment_pulse_start(true, true); /* the operator's manual Expand too */
-  assert(!co2 && !reef && records == 0 && !mask);
-  assert((g_conf & (Parachute_Deployed | Parachute_Expanded)) == (Parachute_Deployed | Parachute_Expanded));
-  assert(!(g_conf & (CO2_Asserted | REEF_Asserted)));
-  assert(dry_notes == 3);
-  fc_sd_event e; unsigned n = 0;
-  while (fc_sd_peek_event(&e)) { assert(e.kind == FC_LOG_PYRO_DRY_RUN); fc_sd_consume_event(); ++n; }
-  assert(n == 2);
-  /* LIVE PYRO: the real outputs fire. */
-  dry = false;
-  deployment_pulse_start(false, false);
-  assert(co2 && records == 1 && (g_conf & CO2_Asserted));
+  assert(reef && records == 2 && (g_conf & (Parachute_Expanded | REEF_Asserted)));
   /* Abort/Stop ends the ground test with the pulse. */
-  dry = true;
   mask = 1; deployment_pulse_cancel_locked(); mask = 0;
-  assert(!co2 && stops == 1 && !dry);
+  assert(!co2 && !reef && stops == 1);
   return 0;
 }
 '''
 
 
 class GroundTestPyroGate(unittest.TestCase):
-    def test_dry_run_versus_live_and_stop(self):
+    def test_live_outputs_and_stop(self):
         source = (ROOT / 'Core/Src/deployment_pulse.c').read_text()
         source = '\n'.join(x for x in source.splitlines() if not x.startswith('#include'))
         with tempfile.TemporaryDirectory() as tmp:
@@ -628,7 +611,7 @@ class GroundTestGpsSwitch(unittest.TestCase):
 
 GUARDED_CALLS = re.compile(
     r'\bigt_(override_\w+|launch|gps_fix|gps_simulated|publish|command|real_\w+|'
-    r'sd_service|media_remounted|landed|stop|engaged|pyro_dry|note_dry|health_bits)\s*\(|\bkalman_seed_attitude\s*\(')
+    r'sd_service|media_remounted|landed|stop|engaged|health_bits)\s*\(|\bkalman_seed_attitude\s*\(')
 
 
 def unguarded_calls(text):
@@ -671,9 +654,8 @@ class GroundTestUnreachableInFlightImages(unittest.TestCase):
             c.write_text('#include <assert.h>\n#include "ground_test.h"\n'
                          '#if FC_GROUND_TEST\n#error flight image\n#endif\n'
                          'int main(void) { assert(!igt_sim_running() && !igt_gps_simulated() &&'
-                         ' !igt_pyro_dry() && !igt_engaged() && igt_health_bits() == 0);'
-                         ' igt_stop(); igt_landed(); igt_sd_service(); igt_note_dry(true);'
-                         ' assert(!igt_pyro_dry()); return 0; }\n')
+                         ' !igt_engaged() && igt_health_bits() == 0);'
+                         ' igt_stop(); igt_landed(); igt_sd_service(); return 0; }\n')
             exe = Path(tmp) / 'flight'
             subprocess.run(CC + ['-I', str(ROOT / 'Core/Inc'), str(c), '-o', str(exe)], check=True)
             subprocess.run([str(exe)], check=True)

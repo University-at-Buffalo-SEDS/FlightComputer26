@@ -80,8 +80,8 @@ static const fc_msg extmap[Compat_Messages] = {
     Invalid_Message, Invalid_Message, Invalid_Message,
 
     IGT_Enter,
-    IGT_Live_Pyro,
-    IGT_Dry_Run,
+    Invalid_Message, /* retired: IgtLivePyro (a ground test always fires) */
+    Invalid_Message, /* retired: IgtDryRun */
     IGT_Exit,
     SD_Retry,
     Kalman_Stop,

@@ -39,10 +39,23 @@ void host_message(const char *text)
 {
   if (host_logs < 128) snprintf(host_log[host_logs++], 96, "%s", text);
 }
+char igt_root[512]; /* empty: a card without /IGT */
+static FILE *igt_fp;
 static bool igt_port_sd_ready(void) { return true; }
-static int igt_port_open(const char *path) { (void)path; return -2; }
-static long igt_port_read(uint32_t o, char *b, uint32_t c) { (void)o; (void)b; (void)c; return -1; }
-static void igt_port_close(void) {}
+static int igt_port_open(const char *path)
+{
+  if (!igt_root[0]) return -1;
+  char full[640];
+  snprintf(full, sizeof full, "%s%s", igt_root, path);
+  igt_fp = fopen(full, "rb");
+  return igt_fp ? 0 : -1;
+}
+static long igt_port_read(uint32_t off, char *buf, uint32_t cap)
+{
+  if (fseek(igt_fp, (long)off, SEEK_SET) != 0) return -1;
+  return (long)fread(buf, 1, cap, igt_fp);
+}
+static void igt_port_close(void) { fclose(igt_fp); igt_fp = NULL; }
 static void igt_port_message(const char *text) { host_message(text); }
 static void igt_port_sample(const float v[8], bool radio, bool sd) { (void)v; (void)radio; (void)sd; }
 '''
@@ -119,10 +132,11 @@ static void upload(void)
 {
   assert(igt_command(IGT_CMD_THRUST, true, false));
   assert(mode_now() == IGT_VALIDATING && logged("awaiting upload"));
+  igt_sd_service(); /* the CSVs, or none */
   assert(send_config());
   for (unsigned s = 0; s < n_pred; s += 2)
     send_batches(GTT_KIND_PRED, s, s + 1 < n_pred ? (int)s + 1 : -1, 0.0f, false);
-  assert(mode_now() == IGT_READY && logged("ready: thrust"));
+  assert(mode_now() == IGT_READY && logged("IGT ready"));
 }
 
 static const float rest_a[3] = {9.80665f, 0.0f, 0.0f};   /* the bay lies horizontal */
@@ -208,8 +222,9 @@ int main(int argc, char **argv)
     assert(!igt_command(IGT_CMD_THRUST, true, true) && mode_now() == IGT_OFF);
     assert(!send_config());                    /* not selected: refused */
     assert(igt_command(IGT_CMD_THRUST, true, false));
-    assert(igt_pyro_dry());                    /* the same dry-run gate as the CSV replay */
-    assert(!igt_command(IGT_CMD_LIVE_PYRO, true, false)); /* not Ready yet */
+    igt_sd_service();
+    assert(igt_health_bits() & IGT_HEALTH_LIVE); /* the pyros are live */
+    assert(logged("pyros live"));
     uint8_t junk[45] = {0};
     assert(!igt_thrust_packet(junk, sizeof junk));
     assert(!send_batches(GTT_KIND_PRED, 0, 1, 0.0f, false)); /* no config yet */
@@ -230,12 +245,48 @@ int main(int argc, char **argv)
     assert(mode_now() == IGT_READY);
     /* Stop/Abort: Off, the source stops, its data is refused */
     igt_stop();
-    assert(mode_now() == IGT_OFF && !igt_pyro_dry() && !send_config());
-    /* this image has no CSV source: Enter is refused, the stream stays off */
-    assert(!igt_command(IGT_CMD_ENTER, true, false) && mode_now() == IGT_OFF);
-    assert(logged("thrust image") && !send_config());
+    assert(mode_now() == IGT_OFF && !(igt_health_bits() & IGT_HEALTH_LIVE) && !send_config());
+    /* the CSV replay in the same image: Enter validates the card (none here:
+     * a fault) and the stream stays off */
+    assert(igt_command(IGT_CMD_ENTER, true, false));
+    igt_sd_service();
+    assert(mode_now() == IGT_FAULT && reason_now() == IGT_E_MISSING && !send_config());
     assert(igt_command(IGT_CMD_EXIT, true, false) && mode_now() == IGT_OFF);
     printf("gates ok\n");
+    return 0;
+  }
+  if (argc > 2) snprintf(igt_root, sizeof igt_root, "%s", argv[2]);
+  if (!strcmp(s, "texture")) {
+    /* The thrust flies the burn; the card's CSVs give the rest. */
+    drogue = 1.2f; mainc = 10.0f; cda = 0.0105f; n_pred = 30;
+    upload();
+    assert(logged("thrust + CSV"));
+    float seed[3], a[3], g[3], b[3], fix[3];
+    const uint32_t t0 = 5000;
+    assert(igt_launch(t0, rest_a, rest_g, 0.2f, seed));
+    for (uint32_t t = 0; t <= 4000; t += 2) {
+      memcpy(a, rest_a, sizeof a); memcpy(g, rest_g, sizeof g);
+      igt_override_accl(a, t0 + t);
+      igt_override_gyro(g, t0 + t);
+      if (t % 40 == 0) {
+        float bb[3] = {0.2f, 90000.0f, 20.0f};
+        igt_override_baro(bb, t0 + t);
+        memcpy(b, bb, sizeof b);
+      }
+      if (t % 20 == 0) igt_sd_service();
+    }
+    /* on the pad (no thrust yet): x/y and the gyro from the CSV, z from the
+     * thrust flight (1 g), the height from the thrust flight */
+    assert(fabsf(a[0] - 1.5f) < 1e-3f && fabsf(a[1] + 0.5f) < 1e-3f);
+    assert(fabsf(a[2] - 9.80665f) < 1e-3f);
+    assert(fabsf(g[0] - 2.0f) < 1e-3f && g[1] == 0.0f);
+    assert(fabsf(b[0]) < 1e-3f);
+    assert(igt_gps_fix(fix, t0 + 4001));
+    /* GPS: the CSV's ground track on the delayed timeline (t = 3 s), the
+     * thrust flight's height */
+    assert(fabsf(fix[2] - (31.758f + 3000.0f * 1e-7f)) < 2e-5f);
+    assert(fabsf(fix[0] - LAUNCH_SITE_SEA) < 1e-3f);
+    printf("texture ok\n");
     return 0;
   }
   if (!strcmp(s, "vacuum")) {
@@ -287,7 +338,7 @@ class ThrustSource(unittest.TestCase):
         (work / 'ground_test_thrust_host_port.h').write_text(THRUST_PORT)
         (work / 'driver.c').write_text(DRIVER)
         cls.exe = work / 'gtt'
-        subprocess.run(CC + ['-DIGT_HOST_TEST', '-DFC_GROUND_TEST=1', '-DFC_GT_THRUST=1',
+        subprocess.run(CC + ['-DIGT_HOST_TEST', '-DFC_GROUND_TEST=1',
                              '-I', str(work), '-I', str(ROOT / 'Core/Inc'), '-I', str(ROOT / 'Core/Src'),
                              str(work / 'driver.c'), str(ROOT / 'Core/Src/ground_test_thrust.c'),
                              '-lm', '-o', str(cls.exe)], check=True)
@@ -296,13 +347,26 @@ class ThrustSource(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_case(self, case):
-        result = subprocess.run([str(self.exe), case], capture_output=True, text=True)
+    def run_case(self, case, card=None):
+        args = [str(self.exe), case] + ([card] if card else [])
+        result = subprocess.run(args, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return parse(result.stdout)
 
     def test_gates_upload_stop_and_source_switch(self):
         self.run_case('gates')
+
+    def test_the_csvs_give_the_rest_of_the_flight(self):
+        card = Path(self.tmp.name) / 'card'
+        (card / 'IGT').mkdir(parents=True, exist_ok=True)
+        imu = ['t_ms,ax_mps2,ay_mps2,az_mps2,gx_dps,gy_dps,gz_dps'] + \
+              [f'{t},1.5,-0.5,9.80665,2,0,0' for t in range(0, 40001, 10)]
+        baro = ['t_ms,alt_m,pressure_pa,temp_c'] + [f'{t},{t / 100:.2f},101000,20' for t in range(0, 40001, 20)]
+        gps = ['t_ms,lat_deg,lon_deg,alt_msl_m'] + \
+              [f'{t},{31.758 + t * 1e-7:.7f},-102.046,{900 + t / 100:.2f}' for t in range(0, 40001, 100)]
+        for name, rows in (('IMU0.CSV', imu), ('BARO0.CSV', baro), ('GPS0.CSV', gps)):
+            (card / 'IGT' / name).write_text('\n'.join(rows) + '\n')
+        self.run_case('texture', str(card))
 
     def test_vacuum_flight_matches_closed_form(self):
         r = self.run_case('vacuum')
@@ -404,6 +468,24 @@ class ThrustSource(unittest.TestCase):
 
 
 class ThrustSourceWiring(unittest.TestCase):
+    def test_flash_room_keeps_flight_behaviour(self):
+        # FileX's journal (never enabled) is not built, its write-through stays.
+        fx = (ROOT / 'FileX/App/fx_user.h').read_text()
+        self.assertRegex(fx, r'\n/\* #define FX_ENABLE_FAULT_TOLERANT \*/')
+        self.assertRegex(fx, r'\n#define FX_FAULT_TOLERANT\n')
+        self.assertRegex(fx, r'\n#define FX_FAULT_TOLERANT_DATA\n')
+        for path in sorted((ROOT / 'Core').rglob('*.[ch]')) + sorted((ROOT / 'FileX').rglob('*.[ch]')):
+            if path.name != 'fx_user.h':
+                self.assertNotIn('fx_fault_tolerant_enable', path.read_text(), path)
+        # The RTOS/FS API checks are dropped in the ground-test image only.
+        cmake = (ROOT / 'CMakeLists.txt').read_text()
+        block = cmake[cmake.index('if (INTEGRATED_GROUND_TEST)'):]
+        block = block[:block.index('endif()\n', block.index('endforeach()'))]
+        self.assertIn('TX_DISABLE_ERROR_CHECKING FX_DISABLE_ERROR_CHECKING', block)
+        self.assertEqual(cmake.count('TX_DISABLE_ERROR_CHECKING'), 1)
+        self.assertNotRegex((ROOT / 'Core/Inc/tx_user.h').read_text(), r'\n#define TX_DISABLE_ERROR_CHECKING')
+        self.assertNotRegex(fx, r'\n#define FX_DISABLE_ERROR_CHECKING')
+
     def test_flight_image_has_no_thrust_source(self):
         for path in sorted((ROOT / 'Core').rglob('*.[ch]')):
             if path.name.startswith('ground_test'):
@@ -435,26 +517,10 @@ class ThrustSourceWiring(unittest.TestCase):
         self.assertEqual(schema['GT_THRUST_STATUS']['element']['count'], 14)
         cmake = (ROOT / 'CMakeLists.txt').read_text()
         self.assertIn('Core/Src/ground_test_thrust.c', cmake)
-        self.assertIn('option(IGT_THRUST "Ground-test image with the thrust source" OFF)', cmake)
+        # one ground-test image: --ground-test-thrust is only an alias
+        self.assertNotIn('IGT_THRUST', cmake)
         build = (ROOT / 'build.py').read_text()
-        self.assertIn('"-DIGT_THRUST=" + ("ON" if options.get("groundthrust") else "OFF")', build)
-
-    def test_the_csv_image_refuses_the_thrust_source(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            work = Path(tmp)
-            (work / 'ground_test_host_port.h').write_text(GT_PORT)
-            (work / 'ground_test_thrust_host_port.h').write_text(THRUST_PORT)
-            (work / 'csv.c').write_text('#include <assert.h>\n#include "ground_test.c"\nunsigned host_chutes;\n'
-                                        'int main(void) { uint8_t s[14], p[46] = {2};\n'
-                                        '  assert(!igt_command(IGT_CMD_THRUST, true, false));\n'
-                                        '  assert(((igt_health_bits() >> 4) & 7U) == IGT_OFF);\n'
-                                        '  assert(!igt_thrust_packet(p, sizeof p) && !igt_thrust_status(s, 100000));\n'
-                                        '  return 0; }\n')
-            exe = work / 'csv'
-            subprocess.run(CC + ['-DIGT_HOST_TEST', '-DFC_GROUND_TEST=1', '-I', str(work), '-I', str(ROOT / 'Core/Inc'),
-                                 '-I', str(ROOT / 'Core/Src'), str(work / 'csv.c'),
-                                 str(ROOT / 'Core/Src/ground_test_thrust.c'), '-lm', '-o', str(exe)], check=True)
-            subprocess.run([str(exe)], check=True)
+        self.assertIn('options.get("groundtest") or options.get("groundthrust")', build)
 
 
 if __name__ == '__main__':

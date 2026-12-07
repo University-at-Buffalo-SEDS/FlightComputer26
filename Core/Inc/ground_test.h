@@ -3,9 +3,10 @@
  * Integrated ground test (GroundStation26 docs/integrated-ground-test.md).
  * After a real Launch on the stand the FC replays IMU, barometer and GPS rows
  * from SD-card CSVs (/IGT/IMU0.CSV, BARO0.CSV, GPS0.CSV ...) into its real
- * estimator and state machine, and gates the real pyro outputs (dry-run by
- * default). The thrust source (ground_test_thrust.h) replaces the CSVs with
- * a point-mass flight driven by the stand's thrust over the radio.
+ * estimator and state machine; the real pyro outputs fire at the deployment
+ * events. The thrust source (ground_test_thrust.h) flies the burn from the
+ * stand's thrust over the radio, with the CSVs (when the card has them) for
+ * the rest: lateral acceleration, gyro and the GPS ground track.
  * Built only with -DINTEGRATED_GROUND_TEST=ON (FC_GROUND_TEST=1);
  * a flight image compiles every hook below to a constant. The mode lives in
  * RAM only: any reset or power cycle starts Off. */
@@ -19,11 +20,6 @@
 
 #ifndef FC_GROUND_TEST
 #define FC_GROUND_TEST 0
-#endif
-/* The ground-test image's replay source: 0 SD-card CSVs (--ground-test),
- * 1 the station's thrust (--ground-test-thrust, ground_test_thrust.h). */
-#ifndef FC_GT_THRUST
-#define FC_GT_THRUST 0
 #endif
 
 /* BOARD_HEALTH word 14 bits 4..6 */
@@ -48,14 +44,15 @@ enum igt_kind {
  * IGT_CMD_THRUST is IGT_Thrust (Actionable_Decrees + 26, compat 37): enter
  * with the station's thrust as the source (ground_test_thrust.h). */
 enum igt_command {
-  IGT_CMD_ENTER, IGT_CMD_LIVE_PYRO, IGT_CMD_DRY_RUN, IGT_CMD_EXIT, IGT_CMD_THRUST
+  IGT_CMD_ENTER,
+  IGT_CMD_RETIRED_LIVE_PYRO, IGT_CMD_RETIRED_DRY_RUN, /* the pyros are always live */
+  IGT_CMD_EXIT, IGT_CMD_THRUST
 };
 
 #define IGT_HEALTH_SUPPORTED (1U << 7)
-#define IGT_HEALTH_LIVE      (1U << 8)
+#define IGT_HEALTH_LIVE      (1U << 8)  /* the mode is on: the pyro outputs fire */
 #define IGT_HEALTH_GPS_SIM   (1U << 9)
-#define IGT_HEALTH_DRY_CO2   (1U << 10)
-#define IGT_HEALTH_DRY_REEF  (1U << 11)
+/* bits 10..11: retired (dry-run events); always 0 */
 
 #if FC_GROUND_TEST
 
@@ -67,7 +64,7 @@ bool igt_thrust_status(uint8_t *out, uint32_t now);
 /* Recovery task. 'pad' = FC Startup, no Postinit/Launch request, ground
  * station heard and no admitted flight. Returns whether it was accepted. */
 bool igt_command(unsigned cmd, bool pad, bool launch_requested);
-/* Stop, Abort, reset to Startup: back to Off (dry-run). */
+/* Stop, Abort, reset to Startup: back to Off. */
 void igt_stop(void);
 /* Operator SD retry: once mounted, a card fault re-runs the validation. */
 void igt_sd_retry(void);
@@ -96,9 +93,6 @@ void igt_publish(unsigned kind, const float *v, unsigned count, uint32_t now);
 /* The replay started a flight whose checkpoint must never be resumed. */
 bool igt_engaged(void);
 
-/* Pyro gate (deployment_pulse_start, IRQs masked: no I/O). */
-bool igt_pyro_dry(void);
-void igt_note_dry(bool reef);
 
 /* BOARD_HEALTH word 14 bits 4..15 (0 when Off and never entered). */
 uint32_t igt_health_bits(void);
@@ -117,8 +111,6 @@ void igt_media_remounted(void);
 static inline bool igt_sim_running(void) { return false; }
 static inline bool igt_gps_simulated(void) { return false; }
 static inline bool igt_engaged(void) { return false; }
-static inline bool igt_pyro_dry(void) { return false; }
-static inline void igt_note_dry(bool reef) { (void)reef; }
 static inline void igt_stop(void) {}
 static inline void igt_landed(void) {}
 static inline uint32_t igt_health_bits(void) { return 0U; }

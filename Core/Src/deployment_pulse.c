@@ -74,17 +74,8 @@ void deployment_pulse_start(bool reef, bool manual)
     bool started = false;
     const bool permitted = manual ? !fc_recovery_inhibits_manual_pyro() :
                            !fc_recovery_inhibits_pyro() && fc_watchdog_can_actuate();
-#if FC_GROUND_TEST
-    if (*remaining == 0U && permitted && igt_pyro_dry()) {
-        /* Integrated ground test, dry-run: the state machine sees the
-         * deployment, the output and the watchdog action journal do not. */
-        g_conf |= reef ? option(Parachute_Expanded) : option(Parachute_Deployed);
-        igt_note_dry(reef);
-        fc_sd_capture_event(FC_LOG_PYRO_DRY_RUN, reef);
-        __set_PRIMASK(mask);
-        return;
-    }
-#endif
+    /* An integrated ground test fires the real outputs too: that is its
+     * point (GroundStation26 docs/integrated-ground-test.md section 5). */
     if (*remaining == 0U && permitted && fc_watchdog_record_deployment(reef, manual)) {
         fc_recovery_ota_reset_retire_locked();
         started = true;

@@ -117,7 +117,7 @@ class SdFormatBlockTests(unittest.TestCase):
             found |= set(re.findall(r'"([A-Za-z0-9_]+)"', body[:body.index(end)]))
         self.assertGreaterEqual(len(found), 20)
         self.assertTrue({'Message', 'Ordered', 'IMU', 'BARO', 'EKF', 'DKF', 'EULER', 'QUAT', 'SIM',
-                         'launch_accepted', 'launch_detected', 'pyro_dry_run',
+                         'launch_accepted', 'launch_detected', 'pyro_rejected',
                          'accelerometer_sample'} <= found)
         labels = [ENTRY.match(e)['label'] for e in self.entries]
         for name in sorted(found):

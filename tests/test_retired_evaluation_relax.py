@@ -68,7 +68,8 @@ class RetiredEvaluationRelax(unittest.TestCase):
         self.assertEqual(entries[12], 'Deploy_Parachute')
         self.assertEqual(entries[17:23], ['Reinit_Sensors', 'Reinit_Barometer', 'Reinit_IMU',
                                           'Disable_IMU', 'Advance_State', 'Rewind_State'])
-        self.assertEqual(entries[29:34], ['IGT_Enter', 'IGT_Live_Pyro', 'IGT_Dry_Run', 'IGT_Exit',
+        # 30, 31: IgtLivePyro and IgtDryRun, retired (a ground test always fires).
+        self.assertEqual(entries[29:34], ['IGT_Enter', 'Invalid_Message', 'Invalid_Message', 'IGT_Exit',
                                           'SD_Retry'])
         self.assertNotIn('revoke(', self.dist)
         self.assertNotIn('Thresholds', table)

@@ -378,7 +378,6 @@ dead reckoning).
 | `pyro_gpio_low` | `drogue` / `reef` | the SysTick pulse ended (`CO2_ASSERT_INTERVAL` / `REEF_ASSERT_INTERVAL` 500 ms) |
 | `pyro_rejected` | `drogue` / `reef` | a request was refused by an interlock |
 | `pyro_already_active` | `drogue` / `reef` | a request arrived during a pulse |
-| `pyro_dry_run` | `drogue` / `reef` | IGT dry-run deployment (no output) |
 
 These rows record GPIO commands, not igniter current or chute inflation.
 Deployments also produce ordered messages ("PD approx altitude", "PR approx

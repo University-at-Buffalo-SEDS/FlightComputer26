@@ -714,8 +714,6 @@ static inline void process_action(fc_msg cmd, bool internal)
 
 #if FC_GROUND_TEST
     case IGT_Enter:
-    case IGT_Live_Pyro:
-    case IGT_Dry_Run:
     case IGT_Exit:
     case IGT_Thrust:
       if (!internal)

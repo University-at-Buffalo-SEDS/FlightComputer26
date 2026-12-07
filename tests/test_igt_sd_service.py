@@ -412,7 +412,7 @@ static void scenario_remount_flight(void)
     swap_countdown = 1;                 /* inside the next refill's open */
     for (; !remounts && t <= 3000; t += 10) { replay_step(t, a, b); sd_loop(); }
     sd_loop();
-    assert(remounts == 1 && logged("IGT card remounted mid-replay"));
+    assert(remounts == 1 && logged("IGT card remounted: replay ends"));
     for (unsigned i = 0; i < S_COUNT; ++i) assert(streams[i].eof);
     const unsigned igt_calls = calls[CTX_IGT];
     sd_loop(); assert(calls[CTX_IGT] == igt_calls && "ended streams read nothing");
@@ -483,6 +483,11 @@ class ServiceAndReplayCoexist(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory()
         work = pathlib.Path(cls.tmp.name)
         (work / 'ground_test_host_port.h').write_text(PORT)
+        # the thrust source, in the same ground-test image (unused here)
+        (work / 'ground_test_thrust_host_port.h').write_text(
+            '#include "fcconfig.h"\n'
+            'static unsigned gtt_port_chutes(void) { return 0U; }\n'
+            'static void gtt_port_message(const char *text) { (void)text; }\n')
         (work / 'driver.c').write_text('#include <math.h>\n' + DRIVER.replace('@SERVICE@', service_block()))
         cls.cards = []
         for name, end, b in (('a', 5000, 0), ('b', 6000, 1)):
@@ -499,6 +504,7 @@ class ServiceAndReplayCoexist(unittest.TestCase):
                              '-I', str(work), '-I', str(ROOT / 'Core/Inc'), '-I', str(ROOT / 'Core/Src'),
                              '-I', str(lc / 'bootloader/include'),
                              str(work / 'driver.c'), str(lc / 'bootloader/src/sha256.c'),
+                             str(ROOT / 'Core/Src/ground_test_thrust.c'),
                              '-lm', '-o', str(cls.exe)], check=True)
 
     @classmethod

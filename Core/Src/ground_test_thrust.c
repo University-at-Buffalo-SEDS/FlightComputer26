@@ -169,6 +169,7 @@ static bool take_config(const uint8_t *p)
   if (m_now == IGT_READY) {
     if (session == cfg.session && cfg_ok) return true; /* a repeat */
     if (!igt_mode_cas(IGT_READY, IGT_VALIDATING)) return false;
+    igt_part_clear(2U);
     m_now = IGT_VALIDATING;
   }
   if (m_now != IGT_VALIDATING) return false;
@@ -222,10 +223,8 @@ bool gtt_packet(const uint8_t *p, size_t len)
     if (has_b) store_pred(b, p + 26);
     if (pred_next == cfg.n_pred) {
       curve_complete();
-      if (igt_mode_cas(IGT_VALIDATING, IGT_READY)) {
-        gstate = GTT_S_READY;
-        say("IGT ready: thrust; dry-run");
-      }
+      gstate = GTT_S_READY;
+      igt_part_done(2U);
     }
     return true;
   }
@@ -422,6 +421,8 @@ void gtt_accl(float out[3], const float real[3], uint32_t now)
   out[2] = f_spec;
 }
 
+uint32_t gtt_delay_ms(void) { return cfg.delay_ms; }
+
 void gtt_gyro(float out[3]) { out[0] = out[1] = out[2] = 0.0f; }
 
 int gtt_baro(float out[3], const float real[3], uint32_t now)
@@ -466,17 +467,15 @@ void gtt_gps(float fix[3], uint32_t now)
 
 /* Telemetry task: GT_THRUST_STATUS. Every 200 ms while something changed
  * (the station's resend decisions run on it), else every second while the
- * thrust source is selected, three more times after it stops, and every 5 s
- * while off (the image announces its source). */
+ * thrust source is selected, and three more times after it stops. */
 bool gtt_status(uint8_t out[GTT_STATUS_BYTES], uint32_t now)
 {
   static uint8_t quiet_sent;
   const uint8_t s = gstate;
   const uint32_t age = now - status_last;
-  /* Off: every 5 s, so the station knows this is the thrust image. */
-  if (s == GTT_S_OFF && age < 5000U) return false;
+  if (s == GTT_S_OFF) return false;
   const bool stopped = s == GTT_S_STOPPED || s == GTT_S_DROPPED;
-  if (stopped && quiet_sent >= 3U && !dirty && age < 5000U) return false;
+  if (stopped && quiet_sent >= 3U && !dirty) return false;
   if (age < 200U || (!dirty && age < 1000U)) return false;
   dirty = 0U;
   status_last = now;

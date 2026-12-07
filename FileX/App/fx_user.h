@@ -105,7 +105,15 @@
 
 /* Defined, enables FileX fault tolerant service.  */
 
-#define FX_ENABLE_FAULT_TOLERANT
+/* #define FX_ENABLE_FAULT_TOLERANT */
+
+/* The fault-tolerant journal is never enabled (no fx_fault_tolerant_enable
+   call), so it is not built. Its write-through behaviour is kept: every file
+   write flushes its data sectors, and directory updates flush the FAT (what
+   FX_ENABLE_FAULT_TOLERANT turned on through these two).  */
+
+#define FX_FAULT_TOLERANT
+#define FX_FAULT_TOLERANT_DATA
 
 /* Defines the size in bytes of the bit map used to update the secondary FAT sectors.
    The larger the value the less unnecessary secondary FAT sector writes.   */
@@ -151,7 +159,7 @@
 
 /* Defined, local path logic is disabled.  */
 
-/* #define FX_NO_LOCAL_PATH */
+#define FX_NO_LOCAL_PATH
 
 /* Defined, FileX is built without update to the time parameters.  */
 

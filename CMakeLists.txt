@@ -243,12 +243,7 @@ option(TEST_DESCENT     "Start at Apogee."              OFF)
 # replays SD-card CSVs into the estimator after a real Launch on the stand.
 # Never ON in a flight image; ground_test.h compiles every hook out when OFF.
 option(INTEGRATED_GROUND_TEST "Ground-test CSV replay image" OFF)
-# The ground-test image's replay source: the station's thrust instead of the
-# SD-card CSVs (ground_test_thrust.c). Both do not fit the flash together.
-option(IGT_THRUST "Ground-test image with the thrust source" OFF)
-if(IGT_THRUST AND NOT INTEGRATED_GROUND_TEST)
-    message(FATAL_ERROR "IGT_THRUST needs INTEGRATED_GROUND_TEST=ON")
-endif()
+
 option(FAKESTATION      "Emulate GS commands."          OFF)
 if(FAKESTATION AND NOT ENABLE_TELEMETRY)
     message(FATAL_ERROR
@@ -273,7 +268,6 @@ message(STATUS "Export spinlock:        ${EXPORT_SPINLOCK}")
 message(STATUS "Test allocator:         ${ALLOC_TEST}")
 message(STATUS "Start at Apogee:        ${TEST_DESCENT}")
 message(STATUS "Integrated ground test: ${INTEGRATED_GROUND_TEST}")
-message(STATUS "Ground test thrust source: ${IGT_THRUST}")
 message(STATUS "Emulate GS commands:    ${FAKESTATION}")
 
 if (TELEMETRY_COMPAT)
@@ -332,9 +326,14 @@ endif()
 
 if (INTEGRATED_GROUND_TEST)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE FC_GROUND_TEST=1)
-    if (IGT_THRUST)
-        target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE FC_GT_THRUST=1)
-    endif()
+    # Flash for the ground test (the CSV replay and the thrust source in one
+    # image): ThreadX and FileX map their API straight to the services,
+    # without the parameter/caller checks (about 3 KB). The checks only turn a
+    # misused call into an error code; the flight image keeps them.
+    foreach(_igt_target ${CMAKE_PROJECT_NAME} ThreadX FileX STM32_Drivers)
+        target_compile_definitions(${_igt_target} PRIVATE
+            TX_DISABLE_ERROR_CHECKING FX_DISABLE_ERROR_CHECKING)
+    endforeach()
 endif()
 
 # SD transfer service v2 on SEDSnet P2P port 4511 (GS/RRLS fetch the card
