@@ -169,6 +169,32 @@
 #define GPS_VEL_DISAGREE_FIXES 10U
 #define GPS_VEL_REAGREE_FIXES  20U
 #define GPS_VEL_MIN_ALT_M      LANDED_MAX_ALT  /* under the main, not below this */
+/* GPS altitude in the climb: only while the barometer is out, in Coast
+ * below GPS_ASCENT_VEL_MAX_MPS (IMU dead reckoning through the boost is
+ * better than a receiver under high dynamics), weighted by the reported
+ * vertical accuracy (never tighter than GPS_ALT_MIN_SIGMA_M), each fix once,
+ * against the filter's altitude at the fix time. The gate is wide: the dead
+ * reckoning it corrects drifts with the square of time. */
+#define GPS_ALT_MIN_SIGMA_M    3.0f
+#define GPS_ALT_GATE_MIN_M     60.0f
+#define GPS_ALT_UNKNOWN_SIGMA_M 10.0f
+/* IMU in the descent filter: the vertical acceleration as the prediction's
+ * control input, a = |f| - g from the specific force magnitude. Falling, the
+ * drag points up whatever the attitude (lost in the tumble after apogee and
+ * the deployment shocks), so the magnitude needs none. Swinging under a
+ * canopy adds centripetal force, which only reads as slower descent: that
+ * error is DESC_IMU_SIGMA_MPS2 in the input noise. Used while the barometer
+ * or GPS bounds it and between GPS fixes; with both out the fast-biased dead
+ * reckoning (deploy_backup.h) replaces it. */
+#define DESC_IMU_SIGMA_MPS2    2.0f
+#define DESC_IMU_MAX_MPS2      (GRAVITY_SI * 15.0f)  /* larger samples are not used */
+#define DESC_IMU_FRESH_MS      200U
+/* The magnitude's bias (accelerometer scale and offset: 0.26 m/s^2 in the
+ * IGT replay's IMU, 26 m/s of velocity over 100 s of descent) is the descent
+ * filter's fifth state, observed through the barometer and GPS and held
+ * (random walk DESC_IMU_BIAS_Q per step) while both are out. */
+#define DESC_IMU_BIAS_P0       0.25f   /* (0.5 m/s^2)^2 at the handover */
+#define DESC_IMU_BIAS_Q        1e-6f
 
 
 /* Kalman */

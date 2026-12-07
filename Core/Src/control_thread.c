@@ -662,6 +662,9 @@ static inline void process_action(fc_msg cmd, bool internal)
     case Disable_IMU:
       return sensor_init_supervised(Shut_Gyro | Shut_Accl);
 
+    case Descent_Sensors:
+      return sensor_init_supervised(Shut_Gyro);
+
     case Advance_State:
       {
       const uint32_t reset_mask = __get_PRIMASK(); __disable_irq();

@@ -57,7 +57,7 @@ class EvaluationPreemption(unittest.TestCase):
         self.assertLess(passes.index('thread_comm_estimator_enter();'), passes.index('estimator_pass(ascent, done & request);'))
         self.assertLess(passes.index('estimator_pass(ascent, done & request);'), passes.rindex('thread_comm_estimator_leave();'))
         one = body(evaluation, 'void estimator_pass(bool ascent, ULONG done)')
-        for step in ('estimator_ascent_update(fresh);', 'ascent_predict(dt, conf);', 'estimator_ascent_baro_only(&dt);',
+        for step in ('estimator_ascent_update(fresh);', 'ascent_predict(dt, conf);', 'estimator_ascent_baro_only(&dt, true);',
                      'estimator_descent_step(conf, dt, in);', 'backup_deployments();'):
             self.assertIn(step, one)
         # Every early exit gives the guard back.

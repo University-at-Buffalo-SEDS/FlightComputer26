@@ -49,11 +49,13 @@ extern kf_svec imedsv;
 extern void *kfpool_buf;
 
 void descent_predict(const float);
+void descent_predict_accel(const float dt, const float accel, const float var);
 void descent_update(void);
 void descent_update_z(const float *z);
 void descent_update_gps(const float *z, float alt_var);
 bool descent_update_velocity(float innovation, float var);
 bool ascent_update_velocity(float innovation, float var);
+bool ascent_update_altitude(float innovation, float var);
 void descent_hold(void);
 void descent_initialize(fu32);
 

@@ -124,7 +124,9 @@ static inline bool operator_pyro_command(const SedsPacketView *pkt)
 
 /* The stamp-based fix age, averaged into the "GPS interval" report: a large
  * one means the RF board's and the FC's network clocks disagree. */
+#ifdef GPS_AVAILABLE
 static uint32_t gps_age_sum, gps_age_n;
+#endif
 
 static inline bool fetch_real_gps(kf_gps *buf)
 {
@@ -868,9 +870,27 @@ static inline void for_ascent_predict(fu32 conf, fu8 *imu)
  * fix) and let the estimator (evaluation thread) run the descent filter and
  * the state machine on it, as it does in ascent. */
 
+/* Ascent: GPS fixes still arrive. The estimator takes their velocity late in
+ * the climb, their altitude with the barometer out, and steps on them with
+ * the IMU silent; it waits for the flag only then. */
+static inline void ascent_gps(fu32 conf)
+{
+#if FC_GROUND_TEST
+  if (((conf & option(GPS_Available)) || igt_gps_simulated()) &&
+      fetch_gps_data(&meas.gps))
+#else
+  if ((conf & option(GPS_Available)) && fetch_gps_data(&meas.gps))
+#endif
+  {
+    to_relative_coords(&meas.gps);
+    if (!(conf & option(Vigilant_Mode))) tx_event_flags_set(&eval_stage, EVAL_STAGE_GPS, TX_OR);
+  }
+}
+
 static inline void descent_publish(fu32 conf)
 {
   ULONG stage = 0;
+  f_xyz accl;
 
   sweetbench_start(9);
 
@@ -878,6 +898,15 @@ static inline void descent_publish(fu32 conf)
   {
     stage |= Baro_Mask;
     maybe_log_measm(Baro, &meas.baro);
+  }
+
+  /* The accelerometer: its magnitude is the descent filter's input. */
+  if (try_fetch_accl(&accl) && validate_accl(&accl, conf))
+  {
+    fc_lock(&meas_locks[IMU]);
+    meas.accl = accl;
+    fc_concede(&meas_locks[IMU]);
+    stage |= Accl_Mask;
   }
 
 #if FC_GROUND_TEST
@@ -900,7 +929,7 @@ static inline void descent_publish(fu32 conf)
     tx_event_flags_set(&eval_stage, stage, TX_OR);
     sweetbench_catch(9);
   }
-  else dma_wait_for_samples(DMA_BARO_MASK); /* GPS wakes via distribution_wake */
+  else dma_wait_for_samples(DMA_BARO_MASK | DMA_ACCL_MASK); /* GPS wakes via distribution_wake */
 }
 
 
@@ -1073,6 +1102,7 @@ void sensor_thread_entry(ULONG _)
 
     if (conf & option(Using_Ascent_KF))
     {
+      ascent_gps(conf);
       thread_comm_ascent_staged()
            ? for_ascent_update(conf)
            : for_ascent_predict(conf, &imu);

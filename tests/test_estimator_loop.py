@@ -78,7 +78,8 @@ static void evaluate_rocket_state(fu32 c, float dt){ (void)c; (void)dt; assert(g
   if (apogee_now) { apogee_now = false; g_conf &= ~Using_Ascent_KF; note("APOGEE"); } }
 static void distribution_wake(void){}
 static void estimator_ascent_update(bool fresh){ if (fresh) ascent_update(); else note("H"); last_baro_ms = fresh ? now : last_baro_ms; }
-static void estimator_ascent_baro_only(float *dt){ (void)dt; assert(guard); note("B"); last_baro_ms = now; }
+static void estimator_ascent_baro_only(float *dt, bool fresh){ (void)dt; assert(guard); note(fresh ? "B" : "G"); if (fresh) last_baro_ms = now; }
+static void desc_imu_note(uint32_t t){ (void)t; assert(guard); }
 static void estimator_descent_step(fu32 c, float dt, est_input in){
   descent_predict(dt); note(in == EST_SILENT ? "dr" : "du"); if (in == EST_BARO) last_baro_ms = now; evaluate_rocket_state(c, dt); }
 static float dt;

@@ -274,9 +274,10 @@ static inline void start_dma_transfer(void)
 }
 
 /* Read every sensor whose data is ready: gyro, accelerometer, barometer.
- * Before Apogee all three are sampled; the descent filter uses only the
- * barometer (the IMU is disabled then). Each sensor is read at most once per
- * call, so a failed transfer (flag restored) waits for the next call. */
+ * Before Apogee all three are sampled; after it the barometer and the
+ * accelerometer (the descent filter's input; the gyro is off). Each sensor is
+ * read at most once per call, so a failed transfer (flag restored) waits for
+ * the next call. */
 static void acquire_ready_samples(void)
 {
   /* Recover a high DRDY missed while EXTI was being enabled. Observe each
@@ -291,7 +292,7 @@ static void acquire_ready_samples(void)
 
   static const fu8 order[Sensors] = {Sensor_Gyro, Sensor_Accl, Sensor_Baro};
   const fu16 sampled = (load(&g_conf, Acq) & option(Using_Ascent_KF))
-                     ? DMA_SENSOR_MASKS : DMA_BARO_MASK;
+                     ? DMA_SENSOR_MASKS : (fu16)(DMA_BARO_MASK | DMA_ACCL_MASK);
   const fu16 ready = load(&flags.drdy, Acq) & sampled;
 
   for (fu8 k = 0; k < Sensors; ++k)

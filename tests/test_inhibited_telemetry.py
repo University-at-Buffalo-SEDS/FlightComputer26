@@ -41,6 +41,7 @@ static void for_ascent_update(unsigned conf) { (void)conf; estimator++; }
 static void for_ascent_predict(unsigned conf, unsigned char *imu)
 { (void)conf; (void)imu; estimator++; }
 static void descent_publish(unsigned conf) { (void)conf; estimator++; }
+static void ascent_gps(unsigned conf) { (void)conf; }
 ''' + entry + r'''
 int main(void) {
   allowed=0; sensor_thread_entry(0);

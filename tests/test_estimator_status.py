@@ -45,7 +45,8 @@ typedef int16_t fi16; typedef int32_t fi32;
 #define svec(k) (sv[(((sm.idx) - (k)) & STATE_HISTORY_MASK)])
 #define MAX_STATE 8
 #define EKF_STATE 6
-#define DKF_STATE 4
+#define DKF_STATE 5
+#define DKF_REPORTED 4
 #define SEDS_DT_ASCENT_LOCAL 1
 #define SEDS_DT_ASCENT_STATE 2
 #define SEDS_DT_DESCENT_LOCAL 3

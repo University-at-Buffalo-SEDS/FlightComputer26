@@ -161,11 +161,12 @@ int main(void) {
   flags.drdy = DMA_SENSOR_MASKS; reads[0] = reads[1] = reads[2] = 0;
   dma_wait_for_samples(DMA_BARO_MASK);
   assert(reads[0] == 1 && reads[1] == 1 && reads[2] == 1 && flags.drdy == 0);
-  /* Descent (no ascent filter): only the barometer is sampled. */
+  /* Descent (no ascent filter): the barometer and the accelerometer (the
+   * descent filter's input) are sampled; the gyro is not. */
   g_conf = 0; flags.relv = 0; flags.drdy = DMA_SENSOR_MASKS; reads[0] = reads[1] = reads[2] = 0;
   dma_wait_for_samples(DMA_BARO_MASK);
-  assert(reads[Sensor_Baro] == 1 && !reads[Sensor_Gyro] && !reads[Sensor_Accl]);
-  assert(flags.drdy == (DMA_GYRO_MASK | DMA_ACCL_MASK));
+  assert(reads[Sensor_Baro] == 1 && !reads[Sensor_Gyro] && reads[Sensor_Accl] == 1);
+  assert(flags.drdy == DMA_GYRO_MASK);
   return 0;
 }
 """

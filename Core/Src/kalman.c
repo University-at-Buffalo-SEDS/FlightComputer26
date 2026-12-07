@@ -358,6 +358,11 @@ void descent_initialize(fu32 conf)
 
   DKF_P[0][0] = DKF_P[1][1] = DKF_TOLER;
   DKF_P[2][2] = DKF_P[3][3] = 1.0f;
+  DKF_P[DKF_BIAS][DKF_BIAS] = DESC_IMU_BIAS_P0;
+  DKF_Q[DKF_BIAS][DKF_BIAS] = DESC_IMU_BIAS_Q;
+  /* The bias slot held the ascent filter's (a different quantity). */
+  for (fu8 k = 0; k < STATE_HISTORY; ++k) svec(k).bias.az = 0.0f;
+  imedsv.bias.az = 0.0f;
 
   DKF_Q[0][0] = DKF_Q[1][1] = TOLERANCE;
   DKF_Q[2][2] = DKF_Q[3][3] = DKF_TOLER;
@@ -368,7 +373,8 @@ void descent_initialize(fu32 conf)
   kalman_resume_bindings(false);
 
   fc_msg toggle = Using_Ascent_KF;
-  fc_msg cmd = fc_mask(Disable_IMU);
+  /* The gyro is done; the accelerometer feeds the descent prediction. */
+  fc_msg cmd = fc_mask(Descent_Sensors);
   thread_comm_send(cmd, TX_NO_WAIT);
 
   if (conf & option(Defer_Baro_Fallback))
@@ -388,7 +394,21 @@ void descent_initialize(fu32 conf)
 
 void descent_predict(const float dt)
 {
-  DKF_A[DKF_MEASM -  1][DKF_STATE - 1] = dt;
+  descent_predict_accel(dt, 0.0f, 0.0f);
+}
+
+/* The descent prediction with a measured vertical acceleration as the
+ * control input (accel = |f| - g, m/s^2, up positive; var 0: no input, the
+ * constant velocity model): x = A x + B a with B = [0 0 dt^2/2 dt 0]', the
+ * bias state b subtracted through A (alt -= dt^2/2 b, vel -= dt b), and
+ * P = A P A' + Q + B var B' for the input's own error. Without the input the
+ * bias is decoupled and only its random walk grows. */
+void descent_predict_accel(const float dt, const float accel, const float var)
+{
+  const bool input = var > 0.0f;
+  DKF_A[DKF_ALT][DKF_VEL] = dt;
+  DKF_A[DKF_ALT][DKF_BIAS] = input ? -0.5f * dt * dt : 0.0f;
+  DKF_A[DKF_VEL][DKF_BIAS] = input ? -dt : 0.0f;
 
   float *start = kfalloc(DKF_PREDICT_BYTES);
 
@@ -397,7 +417,7 @@ void descent_predict(const float dt)
   matrix m_fi = {DKF_STATE, DKF_STATE, mxoff(&m_ap)};
 
   matvec_mul(&kf.mxa, dkf_view(&svec(1)), dkf_view(&imedsv));
-  
+
   mx_transpose(&kf.mxa, &m_at);
 
   mx_mul(&kf.mxa, &kf.mxp, &m_ap);
@@ -405,6 +425,18 @@ void descent_predict(const float dt)
   mx_add(&m_fi, &kf.mxq, &kf.mxp);
 
   kffree(start);
+
+  if (input)
+  {
+    const float b_alt = 0.5f * dt * dt, b_vel = dt;
+    float *x = dkf_view(&imedsv);
+    x[DKF_ALT] += b_alt * accel;
+    x[DKF_VEL] += b_vel * accel;
+    DKF_P[DKF_ALT][DKF_ALT] += b_alt * b_alt * var;
+    DKF_P[DKF_ALT][DKF_VEL] += b_alt * b_vel * var;
+    DKF_P[DKF_VEL][DKF_ALT] += b_vel * b_alt * var;
+    DKF_P[DKF_VEL][DKF_VEL] += b_vel * b_vel * var;
+  }
 }
 
 /* No usable measurement this step: keep the prediction (dead reckoning). */
@@ -474,6 +506,7 @@ void descent_update_z(const float *z)
 
   m_hp.numRows = m_hp.numCols = DKF_STATE;
   m_s.numRows = m_s.numCols = DKF_STATE;
+  m_s.pData = m_hp.pData + DKF_STATE_SQ;   /* KHP must not overlap KH */
 
   mx_mul(&m_ht, &kf.mxh, &m_hp);
   mx_mul(&m_hp, &kf.mxp, &m_s);
@@ -496,17 +529,17 @@ void descent_update_gps(const float *z, float alt_var)
 }
 
 
-/* A scalar measurement of the vertical velocity (state index 'iv' of an
- * n-state filter): innovation y (already formed against the estimate at the
- * measurement's time), variance var. Gated at GPS_VEL_GATE_SIGMA sigma, never
- * tighter than GPS_VEL_GATE_MIN_MPS. Applied to the current posterior. */
-static bool scalar_velocity_update(float *P, unsigned n, unsigned iv, float *x,
-                                   float y, float var)
+/* A scalar measurement of one state (index 'iv' of an n-state filter):
+ * innovation y (already formed against the estimate at the measurement's
+ * time), variance var. Gated at GPS_VEL_GATE_SIGMA sigma, never tighter than
+ * gate_min. Applied to the current posterior. */
+static bool scalar_update(float *P, unsigned n, unsigned iv, float *x,
+                          float y, float var, float gate_min)
 {
   const float s = P[iv * n + iv] + var;
   if (!(s > 0.0f) || !(var > 0.0f)) return false;
   const float gate = GPS_VEL_GATE_SIGMA * GPS_VEL_GATE_SIGMA * s;
-  if (y * y > gate && y * y > GPS_VEL_GATE_MIN_MPS * GPS_VEL_GATE_MIN_MPS) return false;
+  if (y * y > gate && y * y > gate_min * gate_min) return false;
   float k[MAX_STATE], row[MAX_STATE];
   for (unsigned i = 0; i < n; ++i) { k[i] = P[i * n + iv] / s; row[i] = P[iv * n + i]; }
   for (unsigned i = 0; i < n; ++i)
@@ -519,12 +552,22 @@ static bool scalar_velocity_update(float *P, unsigned n, unsigned iv, float *x,
 
 bool descent_update_velocity(float innovation, float var)
 {
-  return scalar_velocity_update(&DKF_P[0][0], DKF_STATE, DKF_STATE - 1, dkf_view(&svec(0)), innovation, var);
+  return scalar_update(&DKF_P[0][0], DKF_STATE, DKF_VEL, dkf_view(&svec(0)), innovation, var,
+                       GPS_VEL_GATE_MIN_MPS);
 }
 
 bool ascent_update_velocity(float innovation, float var)
 {
-  return scalar_velocity_update(&EKF_P[0][0], EKF_STATE, 1, ekf_view(&svec(0)), innovation, var);
+  return scalar_update(&EKF_P[0][0], EKF_STATE, 1, ekf_view(&svec(0)), innovation, var,
+                       GPS_VEL_GATE_MIN_MPS);
+}
+
+/* A GPS altitude (m above the launch site) in the climb while the barometer
+ * is out, against the filter's altitude at the fix time. */
+bool ascent_update_altitude(float innovation, float var)
+{
+  return scalar_update(&EKF_P[0][0], EKF_STATE, 0, ekf_view(&svec(0)), innovation, var,
+                       GPS_ALT_GATE_MIN_M);
 }
 
 

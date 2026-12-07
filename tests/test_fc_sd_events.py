@@ -238,7 +238,8 @@ int main(void){
 #define option(x) 1U
 #define MAX_STATE 6
 #define EKF_STATE 6
-#define DKF_STATE 4
+#define DKF_STATE 5
+#define DKF_REPORTED 4
 #define STATE_HISTORY_MASK 7
 #define SEDS_DT_ASCENT_LOCAL 10
 #define SEDS_DT_ASCENT_STATE 11

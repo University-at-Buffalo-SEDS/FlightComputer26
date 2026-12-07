@@ -287,7 +287,11 @@ typedef enum flight_message : fu32 {
   Kalman_Stop      = Actionable_Decrees + 22,
   Kalman_Reset     = Actionable_Decrees + 23,
   Kalman_Start     = Actionable_Decrees + 24,
-  /* The next decree is Actionable_Decrees + 25. */
+  /* Internal (descent_initialize), not a station command: the gyro's
+   * data-ready off, the accelerometer's kept on for the descent filter's
+   * input (Disable_IMU, which the station can send, turns both off). */
+  Descent_Sensors  = Actionable_Decrees + 25,
+  /* The next decree is Actionable_Decrees + 26. */
 
   GPS_Data_Code = (1u << 18),
 

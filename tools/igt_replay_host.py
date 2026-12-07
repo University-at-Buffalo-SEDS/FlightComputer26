@@ -30,6 +30,14 @@ reported s_acc), arriving IGT_GPS_AGE_MS (default 0) after their epoch (the FC
 assumes GPS_VEL_LATENCY_MS, so this tests a delay it does not know);
 IGT_GPS_NOISE and IGT_GPS_BIAS make the receiver worse than it reports.
 
+IGT_INPUTS=<csv>: every sensor sample the replay delivers (whether or not the
+estimator takes it), one row per millisecond with any new sample: t_s, the
+accelerometer (m/s^2) and gyro (deg/s) with imu_new, the barometer altitude
+(m above the pad) with baro_new, the GPS altitude above the launch site with
+gps_new, and the GPS_NAV vertical velocity (vel_d, down positive), s_acc,
+v_acc and the arrival delay after the fix epoch with vel_new. The MATLAB models
+in docs/matlab read this file (the same inputs the firmware filters got).
+
 Prints the FC state transitions, deployment times and the estimator's apogee
 against the replayed baro. Only what this tool stubs differs from the board:
 CPU timing (the real cycle is not instantaneous), sensor validation and
@@ -148,7 +156,7 @@ uint32_t host_primask;
 static uint32_t host_now;
 static uint32_t host_wake;
 static uint32_t host_t0;
-static FILE *trace;
+static FILE *trace, *inputs;
 extern char igt_root[512];
 extern float g_launch_site[3];
 
@@ -200,6 +208,7 @@ void fc_recovery_request_eval_stop(void) { if (rud_abort_t < 0) rud_abort_t = re
 static rud_state shadow; static bool margins;
 extern volatile uint8_t g_fc_sensor_fallback; extern volatile uint32_t g_fc_backup_drogues;
 extern volatile uint32_t g_fc_gps_vel_used, g_fc_gps_vel_gated;
+extern volatile uint32_t g_fc_desc_imu_steps, g_fc_gps_alt_used, g_fc_gps_climb_steps;
 static unsigned fallback_seen;
 static unsigned max_motion, max_pressure, max_joint; static float max_wxy, max_axy, max_rate;
 static void rud_shadow(fu32 conf)
@@ -328,6 +337,8 @@ int main(int argc, char **argv)
   }
   trace = argc > 2 && argv[2][0] ? fopen(argv[2], "w") : NULL;
   if (trace) fprintf(trace, "t_s,state,alt,vel,baro_alt,q0,q1,q2,q3,gps_vel\n");
+  inputs = getenv("IGT_INPUTS") ? fopen(getenv("IGT_INPUTS"), "w") : NULL;
+  if (inputs) fprintf(inputs, "t_s,imu_new,ax,ay,az,gx,gy,gz,baro_new,baro_alt,gps_new,gps_alt,vel_new,vel_d,s_acc,v_acc,vel_age_ms\n");
   kfpool_buf = _sbrk(16 + KF_POOL_SIZE);
   host_now = 1000;
   if (!igt_command(IGT_CMD_ENTER, true, false)) return 2;
@@ -370,9 +381,12 @@ int main(int argc, char **argv)
     if (baro_due) igt_override_baro(b, host_now);
     /* GPS_NAV velocity at 10 Hz (the RF board's NAV-PVT rate), whatever the
      * estimator is doing: the sensor thread stores fixes independently. */
+    bool vel_new = false, imu_new = false, baro_new = false, gps_new = false;
+    float gps_alt_in = 0.0f;
     if (vel_n && host_now % 100U == 0U && !silent(SIL_GPS)) {
       float v;
       if (vel_at(replay_s() - vel_age / 1000.0, &v)) {
+        vel_new = true;
         g_gps_nav.vel_d = -(v + vel_bias + (vel_noise >= 0.0f ? vel_noise : vel_sacc) * vel_gauss());
         g_gps_nav.s_acc = vel_sacc;
         g_gps_fix_ms = host_now - vel_age;
@@ -388,16 +402,23 @@ int main(int argc, char **argv)
     const bool ascent = conf & option(Using_Ascent_KF);
     const ULONG request = estimator_request(ascent);
     ULONG arrived = 0;
-    if (ascent && host_now % BARO_PERIOD_MS == 1U && !silent(SIL_IMU)) {
+    if (host_now % BARO_PERIOD_MS == 1U && !silent(SIL_IMU)) {
+      /* Ascent: the IMU pair; descent: the accelerometer (the descent
+       * filter's input), as the sensor thread publishes them. */
       igt_override_accl(a, host_now); igt_override_gyro(g, host_now);
       if (request & Gyro_Mask) { memcpy(&meas.accl, a, sizeof a); memcpy(&meas.gyro, g, sizeof g); }
-      arrived |= Gyro_Mask | Accl_Mask;
+      else if (request & Accl_Mask) memcpy(&meas.accl, a, sizeof a);
+      arrived |= ascent ? (Gyro_Mask | Accl_Mask) : Accl_Mask;
+      imu_new = true;
     }
     if (baro_due && !silent(SIL_BARO)) {
       if (request & Baro_Mask) memcpy(&meas.baro, b, sizeof b);
       arrived |= Baro_Mask;
+      baro_new = true;
     }
-    if (!ascent && baro_due) {
+    if (baro_due) {
+      /* Fixes in both phases (the sensor thread fetches them in ascent too);
+       * in ascent a fix is a stage only for the IMU-silent climb. */
       kf_gps fix;
       if (igt_gps_fix(&fix.sea, host_now) && !silent(SIL_GPS)) {
         if (!rail_set) { rail = fix; rail_set = true; }
@@ -406,8 +427,14 @@ int main(int argc, char **argv)
         meas.gps.lat = fabsf(fix.lat - rail.lat);
         timer_update(HeartbeatRF);
         if (!vel_n) g_gps_fix_ms = g_gps_rx_ms = host_now;
+        if (ascent) arrived |= EVAL_STAGE_GPS;
+        gps_new = true; gps_alt_in = fix.sea - LAUNCH_SITE_SEA;
       }
     }
+    if (inputs && (imu_new || baro_new || gps_new || vel_new))
+      fprintf(inputs, "%.3f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%d,%.3f,%d,%.3f,%d,%.3f,%.3f,%.3f,%u\n", replay_s(),
+              imu_new, a[0], a[1], a[2], g[0], g[1], g[2], baro_new, b[0], gps_new, gps_alt_in,
+              vel_new, g_gps_nav.vel_d, g_gps_nav.s_acc, g_gps_nav.v_acc, (unsigned)vel_age);
     const ULONG done = arrived & request;
     if (!done && host_now - last_wake < 40U) continue;
     last_wake = host_now;
@@ -440,10 +467,11 @@ int main(int argc, char **argv)
   for (unsigned i = Launch; i < Flight_States; ++i) printf("\"%s_s\": %.3f, ", names[i], times[i]);
   printf("\"drogue_s\": %.3f, \"drogue_est_alt_m\": %.2f, \"main_s\": %.3f, \"main_est_alt_m\": %.2f, "
          "\"est_apogee_m\": %.2f, \"est_apogee_s\": %.3f, \"est_max_vel_mps\": %.2f, \"est_max_vel_s\": %.3f, "
-         "\"kf_deviations\": %d, \"gps_vel_used\": %u, \"gps_vel_gated\": %u, \"igt_mode\": %u, \"igt_reason\": %u}\n",
+         "\"kf_deviations\": %d, \"gps_vel_used\": %u, \"gps_vel_gated\": %u, \"desc_imu_steps\": %u, \"gps_alt_used\": %u, \"gps_climb_steps\": %u, \"igt_mode\": %u, \"igt_reason\": %u}\n",
          drogue_t, drogue_alt, main_t, main_alt, max_alt, max_alt_t, max_vel, max_vel_t,
-         (int)sm.kf_deviations, (unsigned)g_fc_gps_vel_used, (unsigned)g_fc_gps_vel_gated, (unsigned)((igt_health_bits() >> 4) & 7U), (unsigned)((igt_health_bits() >> 12) & 15U));
+         (int)sm.kf_deviations, (unsigned)g_fc_gps_vel_used, (unsigned)g_fc_gps_vel_gated, (unsigned)g_fc_desc_imu_steps, (unsigned)g_fc_gps_alt_used, (unsigned)g_fc_gps_climb_steps, (unsigned)((igt_health_bits() >> 4) & 7U), (unsigned)((igt_health_bits() >> 12) & 15U));
   if (trace) fclose(trace);
+  if (inputs) fclose(inputs);
   return 0;
 }
 '''

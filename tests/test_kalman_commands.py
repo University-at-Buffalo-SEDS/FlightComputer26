@@ -58,6 +58,8 @@ static struct {
   uint32_t gps_t[16]; float gps_v[16]; uint8_t gps_head, gps_n;
   uint32_t baro_t[32]; float baro_h[32]; uint8_t baro_head, baro_n;
 } gps_vel;
+static struct { float sum, last_a; uint16_t n; uint32_t last_ms; bool have; } desc_imu;
+static struct { uint32_t alt_ms, step_ms, desc_ms; bool alt_seen, step_seen, desc_seen; } gps_use;
 static bool staged = true;
 static void thread_comm_ascent_stage(bool s) { staged = s; }
 static uint32_t now_ms(void) { return 4242U; }
@@ -76,6 +78,7 @@ int main(void)
   g_fc_sensor_fallback = 9; est_run = 77; dt = 0.04f; accum = 3;
   imu_track.have = true; imu_track.baro_was_ok = false; gps_watch.seen = true;
   gps_vel.seen = true; gps_vel.distrusted = true; gps_vel.gps_n = 7; gps_vel.baro_n = 20;
+  desc_imu.have = true; desc_imu.n = 3; desc_imu.sum = 29.0f; gps_use.alt_seen = gps_use.step_seen = gps_use.desc_seen = true;
   estimator_cancel_evaluation();
   for (unsigned k = 0; k < STATE_HISTORY; ++k) {
     assert(sv[k].gps.sea == 0.0f && sv[k].gps.lon == 0.0f && sv[k].gps.lat == 0.0f);
@@ -94,6 +97,8 @@ int main(void)
   assert(!imu_track.have && imu_track.baro_was_ok && !gps_watch.seen);
   /* The GPS velocity cross-check starts over: a new flight trusts the receiver again. */
   assert(!gps_vel.seen && !gps_vel.distrusted && !gps_vel.gps_n && !gps_vel.baro_n);
+  /* The descent IMU mean and the climb's GPS bookkeeping start over too. */
+  assert(!desc_imu.have && !desc_imu.n && desc_imu.sum == 0.0f && !gps_use.alt_seen && !gps_use.step_seen && !gps_use.desc_seen);
   assert(last_imu_ms == 4242U && last_baro_ms == 4242U && last_step_ms == 4242U);
   return 0;
 }

@@ -55,8 +55,16 @@
 
 #define NR_ITERATIONS 2
 
-#define DKF_STATE 4
+/* Descent filter: longitude, latitude (offsets from the rail), altitude,
+ * vertical velocity, and the bias of the IMU's vertical acceleration input
+ * (the float after vel in kf_svec, bias.az). Telemetry and the SD log carry
+ * the first DKF_REPORTED. */
+#define DKF_STATE 5
 #define DKF_MEASM 3
+#define DKF_REPORTED 4
+#define DKF_ALT  2
+#define DKF_VEL  3
+#define DKF_BIAS 4
 
 #define EKF_STATE 6
 #define EKF_MEASM 6
@@ -73,8 +81,9 @@
 #define EKF_ST_ME (EKF_STATE * EKF_STATE)
 
 #define DKF_PREDICT_BYTES fbyte(DKF_STATE_SQ * 3)
-#define DKF_UPDATE_BYTES  fbyte(DKF_MEASM_SQ * 2                \
-                                 + DKF_ST_ME * 3)
+/* The update's scratch: K, HP, HPH', S, PH', then KH and KHP side by side. */
+#define DKF_UPDATE_BYTES  fbyte(maxd(DKF_MEASM_SQ * 2 + DKF_ST_ME * 3, \
+                                     DKF_ST_ME + DKF_STATE_SQ * 2))
 
 #define EKF_PREDICT_BYTES fbyte(EKF_STATE_SQ * 3)
 #define EKF_UPDATE_BYTES  fbyte(EKF_STATE_SQ * 3                \
