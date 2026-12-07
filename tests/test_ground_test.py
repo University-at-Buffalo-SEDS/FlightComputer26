@@ -323,6 +323,12 @@ int main(int argc, char **argv)
 }
 '''
 
+THRUST_PORT = r"""
+#include "fcconfig.h"
+static unsigned gtt_port_chutes(void) { return 0U; }
+static void gtt_port_message(const char *text) { (void)text; }
+"""
+
 IMU_HEADER = 't_ms,ax_mps2,ay_mps2,az_mps2,gx_dps,gy_dps,gz_dps'
 BARO_HEADER = 't_ms,alt_m,pressure_pa,temp_c'
 GPS_HEADER = 't_ms,lat_deg,lon_deg,alt_msl_m'
@@ -347,11 +353,14 @@ class GroundTestReplay(unittest.TestCase):
         work = Path(cls.tmp.name)
         (work / 'ground_test_host_port.h').write_text(PORT)
         (work / 'driver.c').write_text(DRIVER)
+        # the thrust source links in beside it (tests/test_ground_test_thrust.py)
+        (work / 'ground_test_thrust_host_port.h').write_text(THRUST_PORT)
         cls.exe = work / 'igt'
         subprocess.run(CC + ['-DIGT_HOST_TEST', '-DFC_GROUND_TEST=1',
                              '-I', str(work), '-I', str(ROOT / 'Core/Inc'),
                              '-I', str(ROOT / 'Core/Src'),
-                             str(work / 'driver.c'), '-lm', '-o', str(cls.exe)],
+                             str(work / 'driver.c'), str(ROOT / 'Core/Src/ground_test_thrust.c'),
+                             '-lm', '-o', str(cls.exe)],
                        check=True)
 
     @classmethod
@@ -652,7 +661,7 @@ class GroundTestUnreachableInFlightImages(unittest.TestCase):
         self.assertIn('option(INTEGRATED_GROUND_TEST "Ground-test CSV replay image" OFF)', cmake)
         self.assertIn('FC_GROUND_TEST=1', cmake)
         build = (ROOT / 'build.py').read_text()
-        self.assertIn('"-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") else "OFF")', build)
+        self.assertIn('"-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") or options.get("groundthrust") else "OFF")', build)
         source = (ROOT / 'Core/Src/ground_test.c').read_text()
         self.assertTrue(source.split('#include "ground_test.h"', 1)[1].lstrip().startswith('#if FC_GROUND_TEST'))
 

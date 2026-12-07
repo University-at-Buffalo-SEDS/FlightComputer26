@@ -26,8 +26,25 @@ extern int telemetry_router_leave(void);
 extern volatile uint32_t g_sd_enqueued_records, g_sd_written_records, g_sd_flushed_records, g_sd_format_errors, g_sd_lock_contention_drops, g_sd_unavailable_drops, g_sd_shutdown_lost_records, g_sd_write_errors, g_sd_max_write_ms;
 #endif
 
+#if FC_GROUND_TEST && defined(TELEMETRY_ENABLED)
+/* Integrated ground test, thrust source: GT_THRUST_STATUS when one is due
+ * (ground_test_thrust.c). */
+static void igt_thrust_status_poll(SedsRouter *router)
+{
+  uint8_t status[14];
+  if (!igt_thrust_status(status, (uint32_t)board_uptime_ticks())) return;
+  if (!telemetry_router_enter()) return;
+  (void)seds_router_log_bytes_ex(router, SEDS_DT_GT_THRUST_STATUS, status,
+                                 sizeof status, NULL, true);
+  (void)telemetry_router_leave();
+}
+#endif
+
 void board_health_poll(SedsRouter *router)
 {
+#if FC_GROUND_TEST && defined(TELEMETRY_ENABLED)
+  if (router) igt_thrust_status_poll(router);
+#endif
 #ifdef TELEMETRY_ENABLED
   static uint32_t last_report_ms, last_sent_ms;
   static uint32_t failures;

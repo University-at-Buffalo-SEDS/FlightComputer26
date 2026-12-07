@@ -16,6 +16,7 @@
 
 #if FC_GROUND_TEST
 
+#include "ground_test_thrust.h"
 #include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
@@ -126,6 +127,10 @@ static igt_stream streams[S_COUNT] = {
 
 static _Atomic uint8_t mode;
 static volatile uint8_t reason, live, dry_bits, gps_present, gps_sim, sd_retry;
+/* The replay's source is the image's: SD-card CSVs, or the station's thrust
+ * (IGT_THRUST, ground_test_thrust.c). A constant, so each image compiles the
+ * other source out. */
+enum { src = FC_GT_THRUST };
 static uint8_t remounted; /* SD task only: a fresh mount since the last step */
 static uint32_t t0, gps_due;
 static float real_imu[6], real_baro[3];
@@ -362,6 +367,7 @@ void igt_media_remounted(void) { remounted = 1U; }
 
 void igt_sd_service(void)
 {
+  if (src) { remounted = 0U; sd_retry = 0U; return; } /* the thrust source reads no card */
   uint8_t m = atomic_load_explicit(&mode, memory_order_acquire);
   if (remounted) {
     remounted = 0U;
@@ -445,6 +451,7 @@ static void finish(uint8_t to, uint8_t why, const char *text)
 void igt_override_accl(float *v, uint32_t now)
 {
   if (!running()) return;
+  if (src) { memcpy(real_imu, v, 3U * sizeof(float)); gtt_accl(v, real_imu, now); return; }
   float out[6];
   memcpy(real_imu, v, 3U * sizeof(float));
   memcpy(out, v, 3U * sizeof(float));
@@ -456,6 +463,7 @@ void igt_override_accl(float *v, uint32_t now)
 void igt_override_gyro(float *v, uint32_t now)
 {
   if (!running()) return;
+  if (src) { memcpy(real_imu + 3, v, 3U * sizeof(float)); gtt_gyro(v); return; }
   float out[6];
   memcpy(real_imu + 3, v, 3U * sizeof(float));
   memcpy(out, real_imu, 3U * sizeof(float));
@@ -468,6 +476,17 @@ void igt_override_baro(float *v, uint32_t now)
 {
   if (!running()) return;
   memcpy(real_baro, v, sizeof real_baro);
+  if (src) {
+    const int ev = gtt_baro(v, real_baro, now);
+    if (ev == GTT_EV_REAL_MOTION) {
+      /* Really flying: the real sensors and the real pyro outputs. */
+      live = 1U;
+      finish(IGT_FAULT, IGT_E_REAL_MOTION, "IGT real motion: dropped, pyros live");
+    } else if (ev == GTT_EV_ENDED) {
+      finish(IGT_DONE, IGT_I_DATA_ENDED, "IGT thrust ended: real sensors");
+    }
+    return;
+  }
   const uint32_t t = now - t0;
   sample(&streams[S_BARO], t, v);
   sample(&streams[S_IMU], t, NULL);
@@ -484,7 +503,8 @@ bool igt_gps_fix(float *kf_gps, uint32_t now)
   if (!igt_gps_simulated() || (int32_t)(now - gps_due) < 0) return false;
   gps_due = now + IGT_GPS_PERIOD_MS;
   float fix[3];
-  sample(&streams[S_GPS], now - t0, fix);
+  if (src) gtt_gps(fix, now);
+  else sample(&streams[S_GPS], now - t0, fix);
   kf_gps[0] = fix[2]; /* sea */
   kf_gps[1] = fix[1]; /* lon */
   kf_gps[2] = fix[0]; /* lat */
@@ -531,6 +551,7 @@ bool igt_command(unsigned cmd, bool pad, bool launch_requested)
         return refuse("enter: not on the pad");
       if (m == IGT_VALIDATING || m == IGT_READY || m == IGT_SIM)
         return refuse("enter");
+      if (src) return refuse("enter: thrust image, use IgtThrust");
       live = dry_bits = gps_sim = gps_present = 0U;
       reason = IGT_OK;
       if (!igt_port_sd_ready()) {
@@ -542,6 +563,19 @@ bool igt_command(unsigned cmd, bool pad, bool launch_requested)
       }
       atomic_store_explicit(&mode, (uint8_t)IGT_VALIDATING, memory_order_release);
       say("IGT entered: validating; dry-run");
+      return true;
+    case IGT_CMD_THRUST:
+      if (!src) return refuse("thrust: CSV image");
+      if (!pad || launch_requested)
+        return refuse("thrust: not on the pad");
+      if (m == IGT_VALIDATING || m == IGT_READY || m == IGT_SIM)
+        return refuse("thrust");
+      live = dry_bits = gps_sim = 0U;
+      gps_present = 1U;
+      reason = IGT_OK;
+      gtt_enter();
+      atomic_store_explicit(&mode, (uint8_t)IGT_VALIDATING, memory_order_release);
+      say("IGT thrust: awaiting upload; dry-run");
       return true;
     case IGT_CMD_LIVE_PYRO:
       if (m != IGT_READY || launch_requested) return refuse("LIVE PYRO");
@@ -555,6 +589,7 @@ bool igt_command(unsigned cmd, bool pad, bool launch_requested)
     case IGT_CMD_EXIT:
       if (m == IGT_SIM) return refuse("exit");
       live = gps_sim = 0U;
+      if (src) gtt_stop();
       atomic_store_explicit(&mode, (uint8_t)IGT_OFF, memory_order_release);
       say("IGT off");
       return true;
@@ -565,10 +600,38 @@ bool igt_command(unsigned cmd, bool pad, bool launch_requested)
 
 void igt_sd_retry(void) { sd_retry = 1U; }
 
+
+/* The thrust source's view of the mode (ground_test_thrust.c) */
+
+uint8_t igt_mode_now(void) { return atomic_load_explicit(&mode, memory_order_acquire); }
+
+bool igt_mode_cas(uint8_t from, uint8_t to)
+{
+  return atomic_compare_exchange_strong(&mode, &from, to);
+}
+
+void igt_fail(uint8_t why, const char *text)
+{
+  uint8_t m = igt_mode_now();
+  if (m == IGT_SIM || m == IGT_OFF) return;
+  if (atomic_compare_exchange_strong(&mode, &m, (uint8_t)IGT_FAULT)) {
+    reason = why;
+    say(text);
+  }
+}
+
+bool igt_thrust_packet(const uint8_t *payload, size_t len)
+{
+  return src && gtt_packet(payload, len);
+}
+
+bool igt_thrust_status(uint8_t *out, uint32_t now) { return src && gtt_status(out, now); }
+
 void igt_stop(void)
 {
   /* No I/O: callers may hold the pyro IRQ guard. */
   live = gps_sim = 0U;
+  if (src) gtt_stop();
   atomic_store_explicit(&mode, (uint8_t)IGT_OFF, memory_order_release);
 }
 
@@ -602,12 +665,28 @@ bool igt_launch(uint32_t now, const float *accl, const float *gyro,
   t0 = now;
   gps_due = now;
   for (unsigned i = 0U; i < 6U; ++i) pub_last[i] = sd_last[i] = now - 1000000U;
-  float first[6] = { accl[0], accl[1], accl[2], gyro[0], gyro[1], gyro[2] };
-  sample(&streams[S_IMU], 0U, first);
-  memcpy(seed, first, 3U * sizeof(float));
+  if (src) {
+    /* The thrust flight starts at rest, upright on the pad. */
+    seed[0] = seed[1] = 0.0f;
+    seed[2] = GRAVITY_SI;
+    gtt_launch(now);
+  } else {
+    float first[6] = { accl[0], accl[1], accl[2], gyro[0], gyro[1], gyro[2] };
+    sample(&streams[S_IMU], 0U, first);
+    memcpy(seed, first, 3U * sizeof(float));
+  }
   gps_sim = gps_present;
-  atomic_store_explicit(&mode, (uint8_t)IGT_SIM, memory_order_release);
-  say(gps_present ? "IGT replay; GPS: simulated" : "IGT replay; GPS: real");
+  /* A new thrust upload may have taken Ready back to Validating. */
+  m = IGT_READY;
+  if (!atomic_compare_exchange_strong(&mode, &m, (uint8_t)IGT_SIM)) {
+    gps_sim = 0U;
+    reason = IGT_E_REFUSED;
+    atomic_store_explicit(&mode, (uint8_t)IGT_FAULT, memory_order_release);
+    say("IGT not ready at Launch: real sensors");
+    return false;
+  }
+  say(src ? "IGT thrust flight"
+          : gps_present ? "IGT replay; GPS: simulated" : "IGT replay; GPS: real");
   return true;
 }
 

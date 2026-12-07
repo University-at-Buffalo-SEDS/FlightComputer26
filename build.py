@@ -172,6 +172,7 @@ ALL_OPTIONS     = { "no-watchdog", "allocator-tlsf", "packet-store-compact", "se
                         "stlink",
                         "notelemetry", 
                         "groundtest",
+                        "groundthrust",
                         "clean",
                         "fullcmd",
                         "configure",
@@ -487,7 +488,8 @@ def configure(buildir: Path, preset: str, options: dict):
                 fakestation,
                 # Always explicit: a ground-test configure must never leave a
                 # cached ON behind for a later flight build in the same folder.
-                "-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") else "OFF"),
+                "-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") or options.get("groundthrust") else "OFF"),
+                "-DIGT_THRUST=" + ("ON" if options.get("groundthrust") else "OFF"),
                 *signing.cmake_args(PROJECT),
                 "-S", str(PROJECT),
                 "-B", str(buildir),
@@ -1061,6 +1063,7 @@ FLAG_HELP = {
     "alloctest": ("alloc-test", "Enable allocation diagnostics."),
     "fakestation": ("fake-station", "Enable the simulated GroundStation task."),
     "groundtest": ("ground-test", "Integrated ground test image: SD-card CSV replay after Launch and the dry-run pyro gate, with the network SD read service (also lists /IGT). Never for flight."),
+    "groundthrust": ("ground-test-thrust", "Integrated ground test image with the thrust source: the stand's thrust streamed by the station drives a point-mass flight after Launch (GroundStation26 docs/integrated-ground-test.md 13), in place of the SD-card CSV replay; the same dry-run pyro gate. Never for flight."),
     "stlink": ("stlink", "Open the ST-Link debugger after a Debug build."),
     "configure": ("configure-only", "Configure CMake and exit without building."),
 }

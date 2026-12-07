@@ -9,7 +9,7 @@ class ManagedDispatchTests(unittest.TestCase):
     def test_managed_receipts_and_normal_commands(self):
         source = (ROOT / 'Core/Src/sensor_thread.c').read_text()
         start = source.index('static SedsResult on_fc_packet_impl(')
-        end = source.index('\n#endif', start)
+        end = source.index('\n#endif /* TELEMETRY_ENABLED', start)
         code = r"""
 #include <assert.h>
 #include <stddef.h>

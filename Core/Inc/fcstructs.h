@@ -291,7 +291,10 @@ typedef enum flight_message : fu32 {
    * data-ready off, the accelerometer's kept on for the descent filter's
    * input (Disable_IMU, which the station can send, turns both off). */
   Descent_Sensors  = Actionable_Decrees + 25,
-  /* The next decree is Actionable_Decrees + 26. */
+  /* Integrated ground test with the station's thrust as the source
+   * (ground_test_thrust.h); ignored by flight images. */
+  IGT_Thrust       = Actionable_Decrees + 26,
+  /* The next decree is Actionable_Decrees + 27. */
 
   GPS_Data_Code = (1u << 18),
 
@@ -417,6 +420,7 @@ typedef enum remote_cmd_compat : uint8_t
   Compat_Kalman_Stop,  /* 34 */
   Compat_Kalman_Reset, /* 35 */
   Compat_Kalman_Start, /* 36 */
+  Compat_IGT_Thrust,   /* 37 */
 
   Compat_Messages
 } compat;

@@ -717,13 +717,15 @@ static inline void process_action(fc_msg cmd, bool internal)
     case IGT_Live_Pyro:
     case IGT_Dry_Run:
     case IGT_Exit:
+    case IGT_Thrust:
       if (!internal)
       {
         const fu32 conf = load(&g_conf, Acq);
         const bool pad = current() == Startup &&
             !(conf & option(Postinit_Requested | Launch_Requested | Lost_GroundStation)) &&
             !fc_recovery_flight_is_admitted();
-        (void)igt_command((unsigned)(cmd - IGT_Enter), pad,
+        (void)igt_command(cmd == IGT_Thrust ? (unsigned)IGT_CMD_THRUST
+                                            : (unsigned)(cmd - IGT_Enter), pad,
                           (conf & option(Launch_Requested)) != 0U);
       }
       break;

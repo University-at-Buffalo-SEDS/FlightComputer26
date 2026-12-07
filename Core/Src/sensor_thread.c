@@ -87,6 +87,7 @@ static const fc_msg extmap[Compat_Messages] = {
     Kalman_Stop,
     Kalman_Reset,
     Kalman_Start,
+    IGT_Thrust,
 };
 _Static_assert(sizeof extmap / sizeof extmap[0] == Compat_Messages,
                "one entry per compatibility byte");
@@ -603,6 +604,17 @@ volatile uint32_t g_fc_endpoint_error_type;
 volatile int32_t g_fc_endpoint_error_result;
 SedsResult on_fc_packet(const SedsPacketView *pkt, void *user)
 {
+#if FC_GROUND_TEST
+  /* Integrated ground test, thrust source: the station controller only (the
+   * LAUNCH_SITE admission). Best effort (the station resends what the status
+   * lacks): a refused or stale payload is dropped, never failed back. */
+  if (pkt != NULL && pkt->ty == SEDS_DT_GT_THRUST)
+  {
+    if (!board_recovery_controller_update_allowed(pkt)) ++g_reliable_refusal_count;
+    else (void)igt_thrust_packet(pkt->payload, pkt->payload_len);
+    return SEDS_OK;
+  }
+#endif
   const SedsResult result = on_fc_packet_impl(pkt, user);
   if (result != SEDS_OK) {
     g_fc_endpoint_error_type = pkt != NULL ? pkt->ty : 0U;

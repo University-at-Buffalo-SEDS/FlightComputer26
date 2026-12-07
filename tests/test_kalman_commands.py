@@ -117,11 +117,11 @@ class KalmanCommands(unittest.TestCase):
         self.assertIn('Kalman_Start     = Actionable_Decrees + 24,', self.types)
         compat = self.types[self.types.index('typedef enum remote_cmd_compat'):self.types.index('} compat;')]
         names = re.findall(r'\n\s*(\w+),', compat)
-        self.assertEqual(names[34:], ['Compat_Kalman_Stop', 'Compat_Kalman_Reset', 'Compat_Kalman_Start'])
+        self.assertEqual(names[34:37], ['Compat_Kalman_Stop', 'Compat_Kalman_Reset', 'Compat_Kalman_Start'])
         table = self.dist[self.dist.index('static const fc_msg extmap[Compat_Messages] = {'):]
         table = table[table.index('{') + 1:table.index('};')]
         entries = [e.strip() for e in re.sub(r'/\*.*?\*/', '', table, flags=re.S).split(',') if e.strip()]
-        self.assertEqual(entries[33:], ['SD_Retry', 'Kalman_Stop', 'Kalman_Reset', 'Kalman_Start'])
+        self.assertEqual(entries[33:37], ['SD_Retry', 'Kalman_Stop', 'Kalman_Reset', 'Kalman_Start'])
 
     def test_only_the_operator_sends_them(self):
         body = extract(self.recovery, 'static inline void process_action(')

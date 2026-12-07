@@ -53,7 +53,7 @@ class RetiredEvaluationRelax(unittest.TestCase):
         for index, name in retired.items():
             self.assertEqual(names[index], name)
         self.assertEqual(names.index('Compat_SD_Retry'), 33)
-        self.assertEqual(len(names), 37)  # 34..36: the Kalman commands
+        self.assertEqual(len(names), 38)  # 34..36: the Kalman commands, 37: IgtThrust
 
     def test_one_byte_map_refuses_every_retired_byte(self):
         table = self.dist[self.dist.index('static const fc_msg extmap[Compat_Messages] = {'):]
