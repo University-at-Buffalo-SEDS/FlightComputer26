@@ -30,7 +30,7 @@ plot(tr(:, 1), tr(:, 3), 'k--', fw(:, 1), fw(:, 4), out.t, out.v);
 ylabel('vertical velocity (m/s)');  grid on;
 subplot(3, 1, 3);
 plot(out.t, out.b);
-ylabel('bias (m/s^2)');  xlabel('time since Launch (s)');  grid on;
+ylabel('bias (m/s^2)');  xlabel('time since Launch was accepted (s)');  grid on;
 title('ascent: b_{az} (not corrected); descent: b_a of the IMU input');
 
 ev = out.ev;
