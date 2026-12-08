@@ -176,9 +176,14 @@ In the FC:
   integrator steps at 2 ms on that timeline (FC Launch − the station's
   playback delay, 2.0 s): thrust from the live table (128 batches,
   written once each by the telemetry task and published by an atomic bit),
-  a missing batch filled from the predicted curve (64 batches) scaled to
-  the last live sample, and the predicted curve for good after ten missing
-  in a row (2 s); the propellant burns by the predicted total impulse;
+  a missing batch filled from the predicted curve (64 batches) aligned on
+  the live ignition and scaled to the last live sample, and the predicted
+  curve for good after ten missing in a row (2 s). The live ignition is the
+  stream's 5 % crossing; when the ignition batches were lost and the stream
+  comes back above the threshold, it is placed where the predicted curve
+  first reaches that level (taking the first sample back as the crossing
+  put it up to the lost batches late, and a later gap on the ramp then
+  filled at up to twice the motor's thrust); the propellant burns by the predicted total impulse;
   mass by impulse fraction; drag `0.5 ρ v|v| CdA` with the drogue and main
   areas once `Parachute_Deployed` / `Parachute_Expanded` are set; the pad
   holds the vehicle until thrust exceeds its weight. RAM: about 4 KB.
@@ -193,7 +198,8 @@ In the FC:
   `ground_test_thrust.c` on the host: upload gates, the vacuum flight against
   the closed form, landing under the canopies, the 1 s delay, batches lost
   mid-burn filled from the prediction, fallback for good when the stream is
-  late or stops (apogee within 2 % of the live flight), no fallback for
+  late or stops (apogee within 2 % of the live flight), the ignition batches
+  lost on a 1 s ramp (apogee within 1 %), no fallback for
   losses before the predicted ignition, vibration
   that must not drop it, the real-motion drop, the hang-fire end, and the
   CSV texture (lateral acceleration, gyro, GPS track) with the thrust flight.

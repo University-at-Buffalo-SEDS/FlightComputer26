@@ -94,6 +94,10 @@ static float thrust_fn(float t_ms)
   const float t = t_ms / 1000.0f;
   if (curve == 1) return t >= 0.0f && t < 4.0f ? 2500.0f : 0.0f;      /* square */
   if (curve == 2) return 0.0f;                                            /* hang fire */
+  if (curve == 3) {                                                       /* a hybrid's 1 s ramp */
+    if (t < 0.0f || t > 5.0f) return 0.0f;
+    return t < 1.0f ? 3300.0f * t : 3300.0f - 330.0f * (t - 1.0f);
+  }
   if (t < 0.0f || t > 5.0f) return 0.0f;                                 /* measured-like */
   return t < 0.3f ? 3300.0f * t / 0.3f : 3300.0f - 330.0f * (t - 0.3f);
 }
@@ -145,6 +149,8 @@ static float max_h, max_az, t_apogee, h_at[400];
 static unsigned fixes;
 static float last_fix_sea;
 
+static int gap2_from = -1, gap2_to = -1; /* a second run of lost batches */
+
 /* One flight. loss: live batches lost after ignition from this seq on, or -1 */
 static int run_flight(int lose_from, int lose_to, int late_ms, int vib, int motion_acc, int motion_alt)
 {
@@ -161,7 +167,8 @@ static int run_flight(int lose_from, int lose_to, int late_ms, int vib, int moti
   for (uint32_t t = 0; t <= 300000; t += 2) {
     const uint32_t now = t0 + t;
     while (sent < n_live && t >= stream_start + 200U * (sent + 1U) + (unsigned)late_ms) {
-      const bool lost = lose_from >= 0 && (int)sent >= lose_from && (int)sent <= lose_to;
+      const bool lost = (lose_from >= 0 && (int)sent >= lose_from && (int)sent <= lose_to) ||
+                        ((int)sent >= gap2_from && (int)sent <= gap2_to);
       if (!lost) send_batches(GTT_KIND_LIVE, sent, -1, (float)stream_start - (float)pred_ign, sent + 1 == n_live);
       ++sent;
     }
@@ -295,6 +302,8 @@ int main(int argc, char **argv)
     drogue = 1.2f; mainc = 10.0f; cda = 0.0105f; n_pred = 30; pred_gain = 1.6f;
   } else if (!strcmp(s, "hang")) {
     curve = 2;
+  } else if (!strcmp(s, "nominal_ramp") || !strcmp(s, "ignloss_ramp")) {
+    curve = 3; drogue = 1.2f; mainc = 10.0f; cda = 0.0105f; n_pred = 30;
   } else {
     drogue = 1.2f; mainc = 10.0f; cda = 0.0105f; n_pred = 30;
   }
@@ -305,6 +314,13 @@ int main(int argc, char **argv)
   else if (!strcmp(s, "stop")) end = run_flight(12, 1000, 0, 0, 0, 0);  /* the stream stops mid-burn */
   else if (!strcmp(s, "loss2x")) end = run_flight(12, 14, 0, 0, 0, 0);
   else if (!strcmp(s, "stop2x")) end = run_flight(12, 1000, 0, 0, 0, 0);
+  else if (!strcmp(s, "nominal_ramp")) end = run_flight(-1, -1, 0, 0, 0, 0);
+  else if (!strcmp(s, "ignloss_ramp")) {
+    /* the ignition batches lost (the stream comes back 0.4 s up the ramp),
+     * then a gap on the ramp: batches 10, 11 and 13..15 */
+    gap2_from = 13; gap2_to = 15;
+    end = run_flight(10, 11, 0, 0, 0, 0);
+  }
   else if (!strcmp(s, "preloss")) end = run_flight(0, 8, 0, 0, 0, 0);   /* lost before ignition */
   else if (!strcmp(s, "nolive")) end = run_flight(0, 1000, 0, 0, 0, 0); /* no live stream at all */
   else if (!strcmp(s, "vibration")) end = run_flight(-1, -1, 0, 1, 0, 0);
@@ -421,6 +437,19 @@ class ThrustSource(unittest.TestCase):
             with self.subTest(case=case):
                 r = self.run_case(case)
                 self.assertAlmostEqual(r['apogee'], nominal['apogee'], delta=nominal['apogee'] * 0.02)
+
+    def test_lost_ignition_batches_place_the_ignition_on_the_predicted_curve(self):
+        # A hybrid's 1 s ramp: the ignition batches are lost, the stream comes
+        # back 0.4 s up the ramp, then a gap on the ramp. The ignition must
+        # come from the level's place on the predicted curve: taken at the
+        # first sample back, a 0.4 s late reference made the next gap fill
+        # at twice the motor's thrust (FirmwareSimulator, 50 % radio loss).
+        nominal = self.run_case('nominal_ramp')
+        r = self.run_case('ignloss_ramp')
+        self.assertEqual(r['state'], 5)
+        self.assertEqual(r['patched'], 5)
+        self.assertEqual(r['ign'], 1)
+        self.assertAlmostEqual(r['apogee'], nominal['apogee'], delta=nominal['apogee'] * 0.01)
 
     def test_five_missing_batches_in_a_row_fall_back_for_good(self):
         nominal = self.run_case('nominal')

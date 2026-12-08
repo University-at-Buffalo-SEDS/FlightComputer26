@@ -81,6 +81,7 @@ static volatile uint8_t dirty;
 static uint32_t t0, tp;      /* FC T0; integrator time (ms after T0 - delay) */
 static float alt, vel, mass, f_spec, p_pad, t_pad_k, rho_pad;
 static bool started, lifted, flown, ignited, fallback, thrust_done;
+static bool live_below;  /* the last sample played was live and below ign_thr */
 static float ign_ref_ms, last_live, gap_k = 1.0f;
 static uint32_t last_live_t;
 static uint8_t motion;
@@ -258,6 +259,22 @@ static float pred_at(float bt)
   return f * gap_k;
 }
 
+/* Where the predicted curve first reaches f (ms after its start), or its
+ * peak: the ignition reference when the stream comes back above the
+ * threshold without showing the crossing (the ignition batches lost). */
+static float pred_level_ms(float f)
+{
+  const unsigned n = cfg.n_pred * GTT_BATCH;
+  unsigned top = 0U;
+  float peak = -1.0f;
+  for (unsigned k = 0U; k < n; ++k) {
+    const float p = (float)pred_tab[k / GTT_BATCH][k % GTT_BATCH] * cfg.scale;
+    if (p >= f) return (float)(k * GTT_SAMPLE_MS);
+    if (p > peak) { peak = p; top = k; }
+  }
+  return (float)(top * GTT_SAMPLE_MS);
+}
+
 static float thrust_at(uint32_t t)
 {
   if (fallback) return pred_at((float)t - ign_ref_ms);
@@ -279,8 +296,13 @@ static float thrust_at(uint32_t t)
     if (!ignited && f > ign_thr) {
       ignited = true;
       ign_seen = 1U;
-      ign_ref_ms = (float)t - pred_cross_ms;
+      /* The crossing itself (the sample before was live, below), else the
+       * level's place on the predicted curve: taking this late sample as
+       * the crossing put the reference up to the lost batches late, and a
+       * later gap then filled at up to 2x the motor's thrust. */
+      ign_ref_ms = (float)t - (live_below ? pred_cross_ms : pred_level_ms(f));
     }
+    live_below = f <= ign_thr;
     last_live = f;
     last_live_t = t;
     gstate = GTT_S_LIVE;
@@ -288,6 +310,7 @@ static float thrust_at(uint32_t t)
   }
   /* Before the predicted ignition (and no live one seen) a missing batch is
    * the quiet pad: zero, and the stream may still catch up. */
+  live_below = false;
   if (!ignited && t < cfg.pred_ign_ms) return 0.0f;
   if (!ignited) ign_ref_ms = (float)cfg.pred_ign_ms;
   /* The batch due now is missing: its 200 ms come from the predicted curve,
@@ -379,7 +402,7 @@ void gtt_launch(uint32_t now)
   p_pad = 0.0f;
   t_pad_k = 288.15f;
   rho_pad = 1.225f;
-  lifted = flown = ignited = fallback = thrust_done = false;
+  lifted = flown = ignited = fallback = thrust_done = live_below = false;
   ign_ref_ms = (float)cfg.pred_ign_ms;
   last_live = 0.0f;
   last_live_t = 0U;
