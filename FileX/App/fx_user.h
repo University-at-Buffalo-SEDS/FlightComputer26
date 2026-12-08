@@ -81,7 +81,10 @@
    functions to the core functions that actually perform the work.
    Note: error checking is enabled by default.  */
 
-/* #define FX_DISABLE_ERROR_CHECKING */
+/* Off in every image: FileX is called only from the SD thread with static
+   objects, so its pointer and caller checks cannot fire (TX_DISABLE_ERROR_CHECKING
+   in tx_user.h says why).  */
+#define FX_DISABLE_ERROR_CHECKING
 
 /* Defined, FileX does not update already opened files.  */
 

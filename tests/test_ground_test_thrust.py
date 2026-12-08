@@ -477,14 +477,11 @@ class ThrustSourceWiring(unittest.TestCase):
         for path in sorted((ROOT / 'Core').rglob('*.[ch]')) + sorted((ROOT / 'FileX').rglob('*.[ch]')):
             if path.name != 'fx_user.h':
                 self.assertNotIn('fx_fault_tolerant_enable', path.read_text(), path)
-        # The RTOS/FS API checks are dropped in the ground-test image only.
-        cmake = (ROOT / 'CMakeLists.txt').read_text()
-        block = cmake[cmake.index('if (INTEGRATED_GROUND_TEST)'):]
-        block = block[:block.index('endif()\n', block.index('endforeach()'))]
-        self.assertIn('TX_DISABLE_ERROR_CHECKING FX_DISABLE_ERROR_CHECKING', block)
-        self.assertEqual(cmake.count('TX_DISABLE_ERROR_CHECKING'), 1)
-        self.assertNotRegex((ROOT / 'Core/Inc/tx_user.h').read_text(), r'\n#define TX_DISABLE_ERROR_CHECKING')
-        self.assertNotRegex(fx, r'\n#define FX_DISABLE_ERROR_CHECKING')
+        # The RTOS/FS API checks are off in every image (matching behaviour),
+        # set in the shared headers so every target sees the same mapping.
+        self.assertRegex((ROOT / 'Core/Inc/tx_user.h').read_text(), r'\n#define TX_DISABLE_ERROR_CHECKING\n')
+        self.assertRegex(fx, r'\n#define FX_DISABLE_ERROR_CHECKING\n')
+        self.assertNotIn('DISABLE_ERROR_CHECKING', (ROOT / 'CMakeLists.txt').read_text())
 
     def test_flight_image_has_no_thrust_source(self):
         for path in sorted((ROOT / 'Core').rglob('*.[ch]')):

@@ -88,16 +88,23 @@ To make one image fit:
   in `FileX/App/fx_user.h`: every file write flushes its data sectors and
   directory updates flush the FAT), so the card sees the same writes. Local
   paths (`FX_NO_LOCAL_PATH`), never used, are off too.
-- The ground-test image maps the ThreadX and FileX APIs straight to their
-  services (`TX_DISABLE_ERROR_CHECKING`, `FX_DISABLE_ERROR_CHECKING`, CMake
-  for that image only; about 3 KB): the checks only turn a misused call into
-  an error code. The flight image keeps them.
+- Every image (flight and ground test alike) maps the ThreadX and FileX APIs
+  straight to their services (`TX_DISABLE_ERROR_CHECKING` in
+  `Core/Inc/tx_user.h`, `FX_DISABLE_ERROR_CHECKING` in `FileX/App/fx_user.h`;
+  about 3 KB). The checks could only fire on a misuse the FC does not make:
+  its ISRs call only `tx_event_flags_set` / `tx_semaphore_put` (no waits),
+  the lock hooks check `__get_IPSR()` and `tx_thread_identify()` themselves,
+  FileX runs only in the SD thread on static objects, and the remaining
+  checks (pointers, sizes, priorities, double creation) are fixed
+  configuration the first boot exercises. No caller recovers from those
+  codes; the errors that matter (no memory, timeouts, not owned, media I/O)
+  come from the services themselves and are still returned.
 
 Release, against SEDSnet main d58f5eb (slot A 465,920 B):
 
 | Image | FLASH | Free |
 | --- | --- | --- |
-| flight (default) | 454,372 B (−3,760 B) | 11,548 B |
+| flight (default) | 454,372 B (−3,760 B) with the API checks; about 3 KB less without them (to be measured) | 11,548 B |
 | `--ground-test` (CSV replay and thrust source) | 462,680 B | 3,240 B |
 
 ## Pieces

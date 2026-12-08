@@ -326,14 +326,6 @@ endif()
 
 if (INTEGRATED_GROUND_TEST)
     target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE FC_GROUND_TEST=1)
-    # Flash for the ground test (the CSV replay and the thrust source in one
-    # image): ThreadX and FileX map their API straight to the services,
-    # without the parameter/caller checks (about 3 KB). The checks only turn a
-    # misused call into an error code; the flight image keeps them.
-    foreach(_igt_target ${CMAKE_PROJECT_NAME} ThreadX FileX STM32_Drivers)
-        target_compile_definitions(${_igt_target} PRIVATE
-            TX_DISABLE_ERROR_CHECKING FX_DISABLE_ERROR_CHECKING)
-    endforeach()
 endif()
 
 # SD transfer service v2 on SEDSnet P2P port 4511 (GS/RRLS fetch the card

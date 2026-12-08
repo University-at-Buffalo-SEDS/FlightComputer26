@@ -185,7 +185,13 @@
 
 /* Defined, the basic parameter error checking is disabled. */
 
-/*#define TX_DISABLE_ERROR_CHECKING*/
+/* Off in every image (flight and ground test, matching behaviour): the FC
+   calls no waiting service from an ISR or initialization (its ISRs only set
+   event flags and put semaphores; the lock hooks check __get_IPSR() and
+   tx_thread_identify() themselves), and every other check (pointers, sizes,
+   priorities, double creation) is a fixed configuration the first boot
+   exercises. No caller acts on those error codes beyond a counter. */
+#define TX_DISABLE_ERROR_CHECKING
 
 /* Determine if the tx_thread_resume and tx_thread_suspend services should have their internal
    code in-line. This results in a larger image, but improves the performance of the thread
