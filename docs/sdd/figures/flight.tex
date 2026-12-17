@@ -1,0 +1,14 @@
+\begin{tikzpicture}
+\node[src,minimum width=4.25cm] (irq) at (-5.55,0) {Sensor data ready\\GPIO edge};
+\node[box,minimum width=4.25cm] (sensor) at (0,0) {\textbf{Sensor task}\\Select ready device};
+\node[buff,minimum width=4.25cm] (dma) at (5.55,0) {SPI1 DMA\\Completion semaphore};
+\node[box,minimum width=4.25cm] (data) at (0,-1.85) {Validate and distribute\\Latest measurements};
+\node[src,minimum width=4.25cm] (fix) at (-5.55,-1.85) {RF navigation\\CAN callback};
+\node[sinkbox,minimum width=4.25cm] (est) at (-5.55,-3.75) {Estimator\\Event flags and locks};
+\node[sinkbox,minimum width=4.25cm] (sd) at (0,-3.75) {FileX and SD\\Samples + summaries};
+\node[sinkbox,minimum width=4.25cm] (net) at (5.55,-3.75) {SEDSnet reports\\200 ms ground gate};
+\draw[lead] (irq)--(sensor);\draw[lead] (sensor)--(dma);\draw[lead] (dma)|-(data);
+\draw[lead] (fix)--(data);\draw[lead] (data)--(sd);
+\draw[lead] (data.south west)--++(-.36,-.31)-|(est);
+\draw[lead] (data.south east)--++(.36,-.31)-|(net);
+\end{tikzpicture}

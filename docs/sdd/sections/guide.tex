@@ -1,0 +1,26 @@
+\phantomsection\label{guide}\pdfbookmark[0]{Rates and contents}{reading}
+\eyebrow{Avionics bay / Firmware reference}
+{\sffamily\bfseries\LARGE FlightComputer26 at a glance\par}
+FlightComputer26 distributes local inertial and pressure measurements to the estimator, FileX storage and network publishers. Each consumer has its own timing and retention rules.
+\topic{Timing at a glance}
+\begin{tbl}{L{41mm}L{38mm}Y}
+\thd{Signal or service}&\thd{Nominal timing}&\thd{How to interpret it}\\\midrule
+BMI088 acceleration & 100 Hz & Three axes every 10 ms at the configured rate.\\
+BMI088 gyro & 100 Hz & Three angular rates, paired on ascent.\\
+BMP390 & 25 Hz & 40 ms between fresh frames. A 50 ms summary gate can yield 12.5 summaries/s.\\
+GPS input & Event driven & Remote fix on CAN, nominal source target 10 Hz.\\
+SD logging & Per fetch & Separate IMU and BARO summaries have 50 ms gates.\\
+Ground telemetry & 5 Hz per type & 200 ms nominal gate for IMU and barometer.\\
+\end{tbl}
+\note{Reading the rates}{Use the digital sensors’ output rates for acquisition. The 1 ms idle fallback in the Sensor task supplies another chance to service ready flags. It gives no 1 kHz sensor stream.}
+\topic{Contents}
+\begin{tbl}{L{38mm}Yr}
+\thd{Section}&\thd{Question}&\thd{Page}\\\midrule
+\nav{fc}{Sensor pipeline}{Why are there fewer summaries than sensor rows?}
+\nav{fcwork}{ThreadX tasks}{Which worker owns each measurement and file?}
+\nav{detail}{Data products}{How do fields and timing differ across outputs?}
+\nav{net}{SEDSnet}{Which messages enter or leave the board?}
+\nav{checks}{Diagnostics}{Which counters and tests isolate a gap?}
+\end{tbl}
+ThreadX runs at 1000 ticks/s. Lower priority numbers run first. Stack sizes are allocations. A sleep starts after the preceding work, so a loop can take longer than its sleep.
+\evidence{\id{FlightComputer26} at \id{c7473780c8c9} on \id{dev}. Values are derived from this firmware revision. Hardware timing remains unmeasured.}

@@ -1,0 +1,9 @@
+\begin{tikzpicture}[x=1.23cm,y=.58cm]
+\foreach \i in {0,...,10}{
+ \draw[Rule] (\i,0.16)--(\i,-2.22);
+ \node[tag] at (\i,.73) {\pgfmathparse{int(40*\i)}\pgfmathresult};
+ \fill[Deep] (\i,0) circle[radius=2.6pt];}
+\foreach \i in {0,2,...,10} \fill[Sea] (\i,-1) circle[radius=2.6pt];
+\foreach \i in {0,5,10} \fill[Gold] (\i,-2) circle[radius=2.6pt];
+\foreach \yy/\t in {.73/Time (ms),0/Device fetch,-1/SD summary,-2/Live report} \node[tag,anchor=east] at (-.52,\yy) {\t};
+\end{tikzpicture}

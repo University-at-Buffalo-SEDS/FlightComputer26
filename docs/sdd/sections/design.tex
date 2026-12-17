@@ -1,0 +1,51 @@
+\sheet{fc}{Avionics bay / FlightComputer26 / STM32H523}{Flight sensor acquisition}
+The flight computer reads a BMI088 accelerometer and gyroscope and a BMP390 barometer. The configuration in \id{control_thread.c} supplies the operating rates to the drivers. The driver's fallback configuration can show a different rate.
+\begin{tbl}{L{35mm}L{32mm}L{29mm}Y}
+\thd{Device}&\thd{Configuration}&\thd{Nominal period}&\thd{Use in firmware}\\\midrule
+BMI088 accel & Normal, 100~Hz & 10~ms & Three axes. Also used independently during descent.\\
+BMI088 gyro & 100~Hz, 32~Hz bandwidth & 10~ms & Three axes. Paired with acceleration for the ascent IMU.\\
+BMP390 & 25~Hz, pressure oversampling 8 & 40~ms & Compensated altitude, pressure and temperature.\\
+GPS from RF & CAN subscription & 100~ms target & Latest valid remote fix. No local GPS polling loop.\\
+\end{tbl}
+\fig{flight}{Sensor owns the SPI reads. Interrupts signal readiness or completion. The estimator consumes flags and protected measurements independently of output rates.}
+\topic{Three clocks for one barometer}
+With SD enabled, each successful fetch offers a sensor row before the separate IMU and BARO summary gates. The barometer produces a fresh frame every 40~ms at its configured output rate. A 50~ms BARO summary gate is checked when a frame arrives. After a write at 0~ms the 40~ms frame is too early. The 80~ms frame qualifies and resets that gate. With perfectly regular arrivals the interval is 80~ms, or \textbf{12.5 BARO summaries/s}. This example assumes ideal timing.
+
+\fig{baroclock}{Ideal 400~ms example with all gates due at the first frame. Dots show opportunities. A BARO summary and a live report can land on different frames.}
+The normal ground gate is 200~ms per sampled type, or 5~Hz. The barometer relies on the shared rate limiter while the IMU producer keeps its own phase. The IMU summary gate can accept up to 20 rows/s. Timing jitter, state and resource limits can reduce the actual counts.
+\evidence{\id{control_thread.c} sensor settings, \id{sensor_dma.c}, \id{sensor_thread.c} (\id{maybe_log_measm}), \id{fcapi.h} (\id{timer_probe}), \id{fcconfig.h}, \id{telemetry_rate.c/.h}.}
+
+\sheet{fcwork}{Avionics bay / FlightComputer26 / execution}{Flight tasks and data ownership}
+Control runs above the other application workers. Sensor, Estimator, Telemetry and FileX share priority 5 without a time slice. A busy worker must block or explicitly yield to give a ready peer time. The telemetry loop yields when backlogged and waits for an event when idle.
+\begin{tbl}{L{31mm}ccY}
+\taskhead
+Control & 4 & 12 & Initialize sensors and service the command queue. The receive wait is bounded by 250~ms and the next health deadline. Health starts after 900 ticks and recurs every 450.\\
+Sensor & 5 & 16 & Consume device-ready flags, start SPI DMA and distribute fresh frames. The idle wait has a one-tick fallback for missed readiness.\\
+Estimator & 5 & 12 & Created suspended. Control resumes it. Work follows measurement events and the active flight state.\\
+Telemetry & 5 & 48 & Process CAN, time, discovery and application callbacks. Wait up to one tick for CAN or router work when idle.\\
+FileX & 5 & 7.99 & With 8184 bytes allocated, mount media and run the SD pipeline when on-board logging is available. Record handling and flushes share this owner.\\
+\end{tbl}
+\topic{One read at a time}
+The GPIO interrupt marks a sensor ready. Sensor checks gyroscope, accelerometer and barometer in that order, at most once per ready device per pass. A completion semaphore preserves a DMA event even if it arrives before the worker starts to wait. A failed start restores the ready flag. A pending bit cannot hold a history of missed samples.
+
+In streaming mode an update from either IMU component can refresh the vector. During ascent, the worker waits for both components before it hands off a pair. The descent path services acceleration and barometer with the gyro excluded. Measurement locks protect copies and event flags wake the estimator.
+\topic{Commands and storage}
+\id{thread_comm} has eight two-word queue entries. Local and network requests carry their origin. Network callbacks use a nonblocking send. A separate priority-inheriting mutex protects estimator work across recovery transitions.
+
+FileX uses two staging buffers of 16~KiB each with the TLSF allocator or 32~KiB each otherwise. The normal flush interval is 1000~ms. Storage unavailability and lock contention have distinct drop counters. A successful telemetry publication cannot confirm a file write.
+\note{Build context}{The release build helper normally enables telemetry and on-board SD. The Debug preset forces telemetry off. Direct CMake configuration defaults to telemetry off. Check the image options before interpreting an empty trace.}
+\evidence{\id{FC-Threads.h}, \id{app_threadx.c}, \id{thread_comm.c}, \id{control_thread.c}, \id{estimator_thread.c}, \id{telemetry.c}, \id{sdpipeline.c}, \id{FileX/App/app_filex.c}, \id{build.py} and \id{CMakeLists.txt}.}
+\sheet{detail}{FlightComputer26 / Data handling}{Following a measurement into FileX}
+The Sensor task can offer a sample row at every successful device fetch. A separate summary gate tests the latest vector, while ground telemetry uses its own clock. Match the row label before comparing counts.
+\fig{handoff}{This trace follows a frame that qualifies for both record families. A frame that misses the summary gate can still appear as a sensor row.}
+\begin{tbl}{L{37mm}Y}
+\thd{Record or payload}&\thd{Field order and interpretation}\\\midrule
+\id{barometer_sample} & Raw and converted data. The converted order is pressure, temperature and altitude.\\
+\id{BARO} summary & Altitude, pressure and temperature. Use the log format block to identify the columns and units.\\
+\id{BAROMETER_DATA} & Relative altitude in m, pressure in Pa and temperature in degrees Celsius.\\
+\id{IMU_DATA} & X, Y and Z acceleration in m/s\(^2\), then the three angular rates in degrees/s. Independent component sample rows retain their own timings.\\
+\end{tbl}
+\topic{A two-second example}
+With ideal timing over the half-open interval from 0 to 2000 ms, a 25 Hz barometer produces 50 frames. Starting with all gates open, every second frame qualifies for a BARO summary, giving 25 summaries. Every fifth frame meets the 200 ms ground gate, giving 10 live reports. An idle wait, earlier state transition or late fetch can alter the alignment.
+\note{Trace check}{Check the per-device rows first. If those are complete, examine the summary gate and file counters. A fresh live report alone cannot establish that its SD row reached the medium.}
+\evidence{\id{sensor_dma.c}, \id{sensor_thread.c}, \id{fcstructs.h}, \id{sd_record_format.h}, \id{sdpipeline.c} and \id{docs/sd-record-format.md}.}

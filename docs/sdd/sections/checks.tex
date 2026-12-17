@@ -1,0 +1,22 @@
+\sheet{checks}{FlightComputer26 / Verification}{Diagnosing a missing reading}
+\id{BOARD_HEALTH} normally runs on a five-second gate. Interpret the 24 unsigned 32-bit words within a single boot. Check the version and flags first. The separate MCU temperature path attempts a reading at most every five seconds.
+\begin{tbl}{L{33mm}Y}
+\thd{Words from 0}&\thd{What to inspect}\\\midrule
+0--6 & Version, flags, low and high uptime, clock frequency, reset and watchdog information.\\
+12 & CAN receive drops. Compare the change across the capture interval.\\
+13--15 & Estimator and output diagnostics. Check the field tags and active phase. Some changes prompt earlier publication.\\
+16--21 & SD enqueued, written, lost and flushed records, then write errors and maximum write time in ms.\\
+22 & Tagged time synchronization status when available.\\
+\end{tbl}
+\topic{Trace the symptom}
+\begin{tbl}{L{42mm}Y}
+\thd{Observation}&\thd{Next comparison}\\\midrule
+Missing IMU frame & Compare independent accelerometer and gyro rows. Check for a pending DMA transfer and which pair the current phase requires.\\
+Missing SD rows & Compare unavailable media, lock contention and write error counters. Check the active build flags and the FileX flush boundary.\\
+Stale estimate & Compare measurement timestamps with estimator cycle progress. Distinguish remote fix time from local receive time.\\
+\end{tbl}
+\topic{Boot and update boundary}
+The board layout in \id{Bootloader/board_config.h} separates the running image, update space and persistent store. The application handles the OTA stream on port 4510. LaunchCore verifies signed production images and selects the boot image. The SD transfer service uses port 4511 when enabled. Record the image options and the resolved SEDSnet revision because the build follows its main branch.
+\topic{Verification scope}
+17 selected host tests passed. See the project README for the modules. These checks do not measure bus capacity, task margins or timing on a physical board.
+\evidence{\id{board_health.c}, \id{board_temperature.c}, \id{app_threadx.c}, \id{ota_stream.c}, \id{CMakeLists.txt} and \id{tests/}.}

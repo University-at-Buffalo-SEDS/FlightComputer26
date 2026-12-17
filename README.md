@@ -1,4 +1,7 @@
 # FlightComputer26 firmware
+
+**Firmware design** · [SDD (PDF)](docs/FlightComputer26-SDD.pdf) · [Editable source](docs/sdd/README.md) · [Overleaf ZIP](docs/FlightComputer26-SDD-Overleaf.zip)
+
 FlightComputer26 targets the STM32H523. ThreadX tasks acquire the BMI088 IMU
 and BMP390 barometer, maintain the flight state, log data, and exchange
 telemetry and commands over the avionics CAN-FD network.

@@ -1,0 +1,10 @@
+\begin{tikzpicture}[every node/.append style={font=\sffamily\small},block/.style={minimum width=4.5cm,minimum height=1.35cm}]
+\node[src,block] (a) at (-5.55,0) {BMP390 ready\\40 ms nominal};
+\node[box,block] (b) at (0,0) {SPI1 completion\\Compensate data};
+\node[buff,block] (c) at (5.55,0) {Offer sample row\\Every valid fetch};
+\node[box,block] (d) at (5.55,-2.05) {Test summary gate\\50 ms elapsed};
+\node[sinkbox,block] (e) at (0,-2.05) {Offer BARO row\\When due};
+\node[sinkbox,block] (f) at (-5.55,-2.05) {FileX stages\\and flushes records};
+\draw[lead] (a)--(b);\draw[lead] (b)--(c);\draw[lead] (c)--(d);
+\draw[lead] (d)--(e);\draw[lead] (e)--(f);
+\end{tikzpicture}
