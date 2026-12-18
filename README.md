@@ -20,7 +20,7 @@ level-1 calls never reach. Together they save about 17 KB; frames are
 identical and level-1 compress/decompress time is within 2%. SDKs before
 SEDSnet 6.0.2 ignore both settings.
 
-CMake fetches rolling SEDSNet `main` and SEDS LaunchCore 3.2 (pinned commit) without submodules.
+CMake fetches rolling SEDSNet `main` and SEDS LaunchCore 3.3 (pinned commit) without submodules.
 LaunchCore generates linker scripts from `Bootloader/board_config.h`, packages
 the application, and owns OTA and persistent-storage formats. The underglow,
 startup-buzzer, and flight-state managed variables are restored from persistent
