@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 FlightComputer26 runs the SEDS LaunchCore 3.0 security model (LaunchCore
-3.3.0, `32f52fa`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
+4.0.0, `69fe9be`, pinned in `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519
 signature on every application image it installs or boots, and trusts only
 the team signing key. LaunchCore's own documents describe the model in full:
 `docs/security_model.md`, `docs/key_management.md`, `docs/provisioning.md`
@@ -95,6 +95,27 @@ The layout is unchanged: the signing bootloader fits the existing 16 KiB region 
 | Application, ground test | 458,820 B of 465,920 (7,100 B free) | 458,836 B (7,084 B free, +16 B) |
 
 The application grows by 16 B. It keeps the software CRC-32 on purpose: it checks only small metadata and persistent records (the bootloader verifies images on the CRC unit), and the CRC-unit backend measured +560 B of the FC's tight application flash.
+
+## LaunchCore 4: one bootloader, version 2
+
+LaunchCore 4.0.0 makes two bootloader copies the default; the FC opts out with
+`LAUNCHCORE_BOOTLOADER_COPIES 0` in `Bootloader/board_launchcore_config.h`,
+which the bootloader and the application both include
+(`LAUNCHCORE_CONFIG_FILE`). Two copies need a first-stage sector that is never
+updated plus two copies of the 15,588 B signing bootloader, about 40 KiB
+instead of the 16 KiB region, and the application slot has 14,284 B free. The
+flash layout above therefore stays as it is.
+
+The same header sets `LAUNCHCORE_BOOTLOADER_VERSION 2`. Boards flashed before
+LaunchCore 4 run version 1 (LaunchCore's default, never set here before), so a
+bundle with the new bootloader would be taken. The FC application has the
+delta OTA receiver, which carries application images only: the new bootloader
+reaches a board through a wired factory flash.
+
+With 3.4.0, 3.5.0 and 4.0.0 nothing else changes for the FC (no thermal
+driver, no recovery link, no first stage). The Release build is byte-identical
+to the 3.3.0 one except the version constant in the bootloader (bootloader
+15,588 B of 16,384, 796 B spare; application 451,636 B of 465,920).
 
 ## Provisioning
 
