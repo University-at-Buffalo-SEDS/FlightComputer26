@@ -46,7 +46,7 @@ OWNER_CASES = r'''
   assert(fc_recovery_restore_admitted_flight());
   assert(fc_recovery_flight_is_admitted()&&!fc_recovery_holds_sequence()&&!fc_recovery_inhibits_pyro());
   deployment_pulse_start(false,false);assert(highs==1&&gpio.ODR==1&&historical==1);
-  deployment_pulse_start(false,false);assert(highs==1); /* never a second drogue pulse */
+  deployment_pulse_start(false,false);assert(highs==1); /* a running pulse is not restarted */
   deployment_pulse_start(true,false);assert(highs==2&&gpio.ODR==3&&historical==3);
   /* A manual Stop still ends it at once. */
   fc_recovery_manual_stop();assert(!gpio.ODR&&seal&&fc_recovery_inhibits_pyro()&&!fc_recovery_flight_is_admitted());
@@ -173,27 +173,35 @@ static void propel_kalman_state(fu32 c) { (void)c; sm.idx = (sm.idx + 1) & STATE
 /*ACTUAL_EVALUATE*/
 /* An IWDG reset: RAM owner/pulse state starts over; the retained checkpoint
  * (sm, sv, g_conf less the asserted/GPS bits) survives, as in
- * fc_watchdog_recovery_boot, which then seeds admission. */
+ * fc_watchdog_recovery_boot, which replays the deployment journal with its
+ * actual lines and then seeds admission. */
 static bool watchdog_reset_and_resume(void) {
   memset((void *)&owner, 0, sizeof owner); owner.epoch = 1U;
   reset_any = false; kf_stop = false; latched_stop_source = 0U;
   co2_ticks = reef_ticks = 0U; gpio.ODR = 0U; irq = 0U;
   g_conf &= ~option(CO2_Asserted | REEF_Asserted | GPS_Available);
   sm.confidence = 0;
+  const unsigned actions = journal;
+/*ACTUAL_JOURNAL_REPLAY*/
   return fc_recovery_restore_admitted_flight();
 }
 int main(int argc, char **argv) {
   assert(argc == 2);
-  const bool unready = !strcmp(argv[1], "store_unready");
+  /* journaled: the drogue fired and was journaled, then the FC reset before
+   * the next checkpoint (the checkpoint still says Coast, not deployed). */
+  const bool journaled = !strcmp(argv[1], "store_unready_journaled");
+  const bool unready = journaled || !strcmp(argv[1], "store_unready");
   g_conf = USER_OPTIONS;
   assert(g_conf & option(Vigilant_Mode));
   store(&sm.flight, Armed, Rel);
   assert(fc_recovery_admit_new_flight(false) && fc_recovery_flight_is_admitted());
   g_conf |= option(Launch_Requested);
-  const float dt = 0.02f, g = 9.80665f, reset_t = 18.0f, resume_t = 25.0f;
+  const float dt = 0.02f, g = 9.80665f;
+  const float reset_t = journaled ? 23.0f : 18.0f, resume_t = journaled ? 26.0f : 25.0f;
   float alt = 0.0f, vel = 0.0f, apogee = 0.0f, landed_alt = NAN, touchdown_t = -1.0f;
   float drogue_t = -1.0f, resume_vel = 0.0f;
   bool down = false, admitted = false;
+  unsigned highs_at_resume = 0U;
   state reached = Armed;
   for (unsigned step = 0; step < 200000; ++step) {
     const float t = step * dt;
@@ -211,7 +219,10 @@ int main(int argc, char **argv) {
     apogee = fmaxf(apogee, alt);
     sim_ms = (uint32_t)(t * 1000.0f);
     if (!down && t >= reset_t && t < resume_t) {
-      assert(current() == Coast && vel > 0.0f && !co2_highs); /* reset while still climbing */
+      if (journaled) {
+        assert(co2_highs == 1U && journal == 1U && drogue_t < reset_t && vel < 0.0f);
+        store(&sm.flight, Coast, Rel); g_conf &= ~option(Parachute_Deployed); /* older checkpoint */
+      } else assert(current() == Coast && vel > 0.0f && !co2_highs); /* reset while still climbing */
       down = true; store_ready = !unready;
     }
     if (down) {
@@ -219,6 +230,8 @@ int main(int argc, char **argv) {
       down = false; resume_vel = vel;
       assert(current() == Coast && vel < 0.0f && alt < apogee); /* apogee passed while down */
       admitted = watchdog_reset_and_resume();
+      if (journaled) assert(current() == Descent && (g_conf & option(Parachute_Deployed)));
+      highs_at_resume = co2_highs;
     }
     for (unsigned i = 0; i < 20U; ++i) fc_runtime_tick();
     sv[sm.idx].alt = alt; sv[sm.idx].vel = vel; meas.baro.alt = alt;
@@ -233,7 +246,8 @@ int main(int argc, char **argv) {
          argv[1], admitted, apogee, resume_vel, (unsigned)reached, co2_highs, drogue_t, reef_highs, landed_alt,
          store_ready); fflush(stdout);
   assert(admitted && fc_recovery_flight_is_admitted());
-  assert(co2_highs == 1U && drogue_t >= resume_t); /* drogue exactly once, after the resume */
+  if (journaled) assert(co2_highs == 1U && highs_at_resume == 1U && drogue_t < reset_t); /* no second drogue */
+  else assert(co2_highs == 1U && drogue_t >= resume_t); /* drogue exactly once, after the resume */
   assert(reef_highs == 1U && journal == 3U);
   assert(reached >= Landed && landed_alt == 0.0f);
   return 0;
@@ -262,8 +276,14 @@ def build_fsm(out):
     fsm = evaluation[evaluation.index('/* FSM helpers */'):evaluation.index('/* FSM */')]
     pyro = v.extract(fcapi, 'static inline bool release_parachute(') + '\n' + \
         v.extract(fcapi, 'static inline bool expand_parachute(')
+    recovery = (ROOT / 'Core/Src/fc_watchdog_recovery.c').read_text()
+    a = recovery.index('    if (actions & 1U) g_conf |= option(Parachute_Deployed);')
+    b = recovery.index('    if ((actions & 2U) && current() < Reefing) sm.flight = Reefing;\n', a)
+    replay = recovery[a:b + len('    if ((actions & 2U) && current() < Reefing) sm.flight = Reefing;\n')]
+    assert replay.count('\n') <= 6, replay
     src = stub + owner_pulse + '\n' + pyro + '\n' + fsm + \
-        FSM_MAIN.replace('/*ACTUAL_EVALUATE*/', v.extract(evaluation, 'void evaluate_rocket_state('))
+        FSM_MAIN.replace('/*ACTUAL_EVALUATE*/', v.extract(evaluation, 'void evaluate_rocket_state(')) \
+        .replace('/*ACTUAL_JOURNAL_REPLAY*/', replay)
     (out / 'probe.c').write_text(src)
     return out / 'probe.c'
 
@@ -313,7 +333,7 @@ class ResumeWithoutStoreTests(unittest.TestCase):
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                             '-Wno-unused-parameter', '-fsanitize=address,undefined', '-I', str(ROOT / 'Core/Inc'),
                             str(build_fsm(out)), '-o', str(exe), '-lm'], check=True)
-            for case in ['store_ready', 'store_unready']:
+            for case in ['store_ready', 'store_unready', 'store_unready_journaled']:
                 with self.subTest(case=case):
                     r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
                     print(r.stdout.strip())

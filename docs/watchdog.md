@@ -55,9 +55,9 @@ that finds the rocket already falling goes to Apogee and fires the drogue
 once. Only the explicit holds refuse a resume: a wired monitor session, a
 commissioning marker, a manual Stop, a reset inhibit, or an operator Stop
 seal in the retained RAM. Once admitted, a later store failure does not
-inhibit deployment either, the same as after a station Launch. The store
-still gates everything it gated before preflight (Postinit, Launch, Kalman
-stop, OTA reset).
+inhibit deployment either, the same as after a station Launch. On a boot
+without an admitted resume, the store still gates Postinit and Launch;
+Kalman stop and OTA reset stay refused for any admitted flight.
 
 A commissioning marker restored at boot still refuses the resume, even when
 the store it came from is damaged. That choice is open; to flip it, build
