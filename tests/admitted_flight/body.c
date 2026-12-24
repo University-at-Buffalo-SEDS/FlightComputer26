@@ -38,7 +38,7 @@ int main(int argc,char **argv){assert(argc==2);
   assert(!fc_recovery_flight_is_admitted());assert(!fc_recovery_restore_admitted_flight());
   abortion_due_failures();assert(fc_recovery_holds_sequence()&&seal&&!gpio.ODR);assert(!(g_conf&option(In_Aborted_State)));
  }else if(!strcmp(argv[1],"storage_unready_seed")){
-  store_ready=false;assert(!fc_recovery_restore_admitted_flight()&&!fc_recovery_flight_is_admitted());assert(!gpio.ODR);
+  store_ready=false;assert(fc_recovery_restore_admitted_flight()&&fc_recovery_flight_is_admitted());assert(!fc_recovery_inhibits_pyro()&&!gpio.ODR); /* store readiness never refuses a resume */
  }else if(!strcmp(argv[1],"commissioning_seed")){
   fc_recovery_restore_commissioning_hold();assert(!fc_recovery_restore_admitted_flight()&&!fc_recovery_flight_is_admitted());assert(fc_recovery_abort_latched()&&!gpio.ODR);
  }else if(!strcmp(argv[1],"verified_watchdog_seed")){

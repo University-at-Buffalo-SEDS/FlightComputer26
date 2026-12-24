@@ -48,6 +48,24 @@ low; a partially completed pulse is not resumed. Deployment history advances the
 restored flight phase when necessary. Repeated ordinary deployment commands do
 not repeat a completed pulse; the explicit force/test path retains its prior role.
 
+An accepted record resumes the flight and its automatic deployment whatever
+the persistent store's state: a rejected, corrupt or not-yet-ready store does
+not refuse it (`fc_recovery_restore_admitted_flight()`). A resume at Coast
+that finds the rocket already falling goes to Apogee and fires the drogue
+once. Only the explicit holds refuse a resume: a wired monitor session, a
+commissioning marker, a manual Stop, a reset inhibit, or an operator Stop
+seal in the retained RAM. Once admitted, a later store failure does not
+inhibit deployment either, the same as after a station Launch. The store
+still gates everything it gated before preflight (Postinit, Launch, Kalman
+stop, OTA reset).
+
+A commissioning marker restored at boot still refuses the resume, even when
+the store it came from is damaged. That choice is open; to flip it, build
+with `-DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=0`. The resume then drops the
+hold that boot restored from a marker when the store is not recovery-ready.
+A marker in a healthy store and every other hold still refuse.
+`tests/test_resume_without_store.py` covers both settings.
+
 Missing/corrupt/stale records or a failed recovery clock inhibit launch and
 actuation after a watchdog reset. Debug globals report rejection, resume, gap,
 checkpoint count, reset flags, and missing progress bits. Recovery from that
@@ -227,7 +245,9 @@ updates. An old bootloader may reset repeatedly before reaching the application.
 Native tests exercise all resumable flight phases, CRC corruption, interrupted
 checkpoint writes, deployment-before-checkpoint recovery, journal corruption,
 wrong firmware, stale/missing records, semantic invalidity, RTC wrap/failure,
-power reset, missing task progress, and frozen scheduler time. These tests and
+power reset, missing task progress, and frozen scheduler time, and a resume
+with the persistent store unready (one drogue after a Coast resume past
+apogee) next to each explicit hold. These tests and
 successful builds do not qualify autonomous recovery for flight. Bench-test real
 watchdog resets in each phase with outputs isolated, verify RTC and reset-cause
 retention through LaunchCore, then test sensor reacquisition and pulse behavior.

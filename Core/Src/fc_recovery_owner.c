@@ -41,11 +41,18 @@ static void advance_epoch(void)
 }
 uint32_t fc_recovery_epoch(void) { return owner.epoch; }
 bool fc_recovery_reset_failed(void) { return owner.phase == RESET_FAILED; }
+/* The explicit holds: a wired monitor session, a commissioning marker, a
+ * manual Stop, a reset inhibit, and an unverified boot after a rejected
+ * watchdog resume. Persistent-store readiness is not one of them. Inlined
+ * so the pyro-path check costs no extra call. */
+static inline __attribute__((always_inline)) bool explicit_hold(void)
+{
+    return owner.monitor_mode || owner.commissioning_hold || owner.manual_stop ||
+           owner.reset_inhibit || (!owner.verified_startup && !fc_watchdog_can_actuate());
+}
 bool fc_recovery_holds_sequence(void)
 {
-    return owner.monitor_mode || (!owner.admitted_flight && !persistent_store_controls_ready()) ||
-           owner.commissioning_hold || owner.manual_stop || owner.reset_inhibit ||
-           (!owner.verified_startup && !fc_watchdog_can_actuate());
+    return explicit_hold() || (!owner.admitted_flight && !persistent_store_controls_ready());
 }
 bool fc_recovery_monitor_enter(void)
 {
@@ -157,13 +164,26 @@ bool fc_recovery_flight_is_admitted(void)
     return valid;
 }
 /* Boot-only call site: a complete active-flight checkpoint was already
- * semantically validated. Never infer this from a generic resumed flag. */
+ * semantically validated. Never infer this from a generic resumed flag.
+ * Only the explicit holds refuse it: a rejected or unready persistent store
+ * does not, so a valid checkpoint resumes the flight and its automatic
+ * deployment (docs/watchdog.md). Once admitted, fc_recovery_holds_sequence()
+ * ignores the store as it does after a station Launch. */
 bool fc_recovery_restore_admitted_flight(void)
 {
     const uint32_t mask = __get_PRIMASK(); __disable_irq();
+#if !FC_COMMISSIONING_MARKER_BLOCKS_RESUME
+    /* The hold main.c restored from a marker moments ago (nothing else has
+     * run since) is dropped when that marker came from a damaged store. */
+    if (owner.commissioning_hold && owner.commission_epoch == owner.epoch &&
+        !owner.stop_handled && owner.phase == RESET_IDLE &&
+        !persistent_store_recovery_ready()) {
+        owner.commissioning_hold = false; owner.manual_stop = false;
+        owner.reset_inhibit = false; owner.new_flight = false;
+    }
+#endif
     const bool valid = !owner.new_flight && !owner.legacy_stop &&
-        !reset_active() && owner.phase != RESET_FAILED &&
-        !fc_recovery_holds_sequence();
+        !reset_active() && owner.phase != RESET_FAILED && !explicit_hold();
     if (valid) {
         fc_recovery_ota_reset_retire_locked();
         owner.admitted_flight = true;

@@ -292,7 +292,8 @@ void fc_watchdog_recovery_boot(uint32_t flags)
     g_fc_watchdog_resume_gap_ms = gap;
     g_fc_watchdog_resumed = 1U;
     /* Only the validated active-flight restore above can seed this proof.
-     * Stop/commissioning/storage ownership can still refuse it. */
+     * An explicit hold (Stop, commissioning, monitor, reset) can still
+     * refuse it; persistent-store readiness does not. */
     (void)fc_recovery_restore_admitted_flight();
     return;
 reject:
