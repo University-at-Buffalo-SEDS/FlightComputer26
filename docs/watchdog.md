@@ -54,6 +54,38 @@ checkpoint count, reset flags, and missing progress bits. Recovery from that
 inhibited condition requires inspection and a normal power restart; there is no
 silent fallback to another ignition attempt.
 
+## Power loss during a store write
+
+At start, before the store is checked and before any other store user, the FC
+undoes a store write that a power loss cut off
+(`launchcore_persist_repair_interrupted_strict` in `Core/Src/persistent_store.c`):
+an interrupted provisioning, an interrupted compaction or a torn last record.
+Every value a write reported as stored stays; the value being written is the
+old or the new one; a store that was never provisioned starts as a new part
+(boot identity 1), as before. Without this the FC refused every
+FLIGHT_COMMAND after such a power loss until the store was erased.
+
+Damage no interrupted write leaves (a damaged record followed by more data, a
+damaged header, equal generations, read errors) is not changed and is still
+refused: the controls stay off and `g_persistent_store_errors` counts it. The
+reason is kept in RAM for the debugger and simulator probes:
+`g_persistent_store_boot_health` is the LaunchCore strict health after the
+repair (1 virgin, 2 healthy, 3 corrupt, 4 ambiguous, 0 unknown/read error) and
+`g_persistent_store_repairs` is 1 when this boot repaired the store. Nothing
+reports it over the network yet.
+
+A healthy store costs one strict probe at start, as before; the repair writes
+only when it finds an interrupted write. `tests/test_store_power_loss.py` runs
+the production store code over the LaunchCore journal on a model of the
+16-byte-programmed store, cutting power at every program unit and erase. It
+does not model the flash ECC of a half-programmed quadword; on the STM32H5 a
+read of one can raise NMI, which still blinks forever in `NMI_Handler` before
+the watchdog starts.
+
+- [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
+  probe) within the first second after power-up, 100 times at varied moments.
+  After each, the FC must come up, answer on CAN and accept a FLIGHT_COMMAND.
+
 ## Installation and validation
 
 Install the matching bootloader before enabling IWDG. It continues running across

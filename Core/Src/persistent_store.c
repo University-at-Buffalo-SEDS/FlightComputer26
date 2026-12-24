@@ -14,6 +14,11 @@ static _Atomic bool commissioning_hold,ownership_faulted;
 /*0unverified,1verified/legacy,2actual owned-published or cold strict COMPLETE. */
 static _Atomic uint8_t commissioning_complete;
 volatile uint32_t g_persistent_store_errors;
+/* Diagnostics of the last boot (RAM only): LaunchCore strict health after the
+ * repair below (launchcore_persist_health_t; CORRUPT/AMBIGUOUS/UNKNOWN is why
+ * the store was refused) and 1 when the repair undid an interrupted write. */
+volatile uint8_t g_persistent_store_boot_health __attribute__((used));
+volatile uint8_t g_persistent_store_repairs __attribute__((used));
 
 static bool ownership_result(bool success)
 {
@@ -59,7 +64,19 @@ static launchcore_persist_status_t inspect(void)
     launchcore_storage_set_driver(&launchcore_board_storage_driver);
     if (launchcore_storage_init() != LAUNCHCORE_STORAGE_OK) return LAUNCHCORE_PERSIST_STORAGE_ERROR;
     launchcore_persist_strict_info_t info;
-    launchcore_persist_status_t status = launchcore_persist_probe_strict(&info);
+    launchcore_persist_status_t status;
+    if (phase == 1U) {
+        /* Exclusive boot, before any other store user: first undo a write a
+         * power loss cut off (LaunchCore keeps every committed record; the
+         * value being written is the old or the new one). Damage no
+         * interrupted write leaves is not changed and stays refused below. */
+        bool repaired = false;
+        status = launchcore_persist_repair_interrupted_strict(&info, &repaired);
+        if (repaired) g_persistent_store_repairs = 1U;
+        g_persistent_store_boot_health = (uint8_t)info.health;
+    } else {
+        status = launchcore_persist_probe_strict(&info);
+    }
     if (status == LAUNCHCORE_PERSIST_OK && info.health != LAUNCHCORE_PERSIST_HEALTH_HEALTHY && info.health != LAUNCHCORE_PERSIST_HEALTH_VIRGIN) {
         commissioning_complete=0U;controls_ready = false;
         return LAUNCHCORE_PERSIST_CORRUPT;
@@ -122,7 +139,8 @@ bool persistent_store_verify_commissioned_locked(uint64_t generation,const uint8
 
 /* Normal exclusive boot establishes bookkeeping, not application recovery.
  * Strict ABSENT permits first initialization; tombstones, ambiguous banks and
- * corrupt records are never repaired or reclassified as new storage. */
+ * corrupt records are never reclassified as new storage. Only the states a
+ * power loss inside a LaunchCore write leaves are repaired (inspect). */
 static launchcore_persist_status_t initialize_boot_identity(void)
 {
     if (!persistent_store_enter()) return LAUNCHCORE_PERSIST_STORAGE_ERROR;
