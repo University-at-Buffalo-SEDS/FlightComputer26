@@ -363,6 +363,28 @@ static int fastfall_cases(void)
   return bad || n < 20;
 }
 
+/* A finite but absurd saved state is no flight: refused as FIT. */
+static int absurd_cases(void)
+{
+  const float states[][2] = { {1000.0f, 1e4f}, {1000.0f, -1e4f}, {1000.0f, 1e20f}, {1000.0f, -3e19f},
+                              {2e4f, -50.0f}, {1e30f, 0.0f}, {-2e4f, 0.0f}, {1000.0f, 421.0f} };
+  int bad = 0;
+  for (unsigned k = 0; k < sizeof states / sizeof states[0]; ++k)
+    for (uint8_t phase = 2; phase <= 9; ++phase) {
+      resume_check c;
+      const resume_saved saved = { states[k][0], states[k][1], phase, 17000, BOOT_MS };
+      resume_check_begin(&c, &saved);
+      uint8_t v = RESUME_CHECK_PENDING;
+      for (int i = 0; i < 40 && v == RESUME_CHECK_PENDING; ++i) {
+        const float a[3] = { 0.0f, (float)(0.3 * i), 3.0f };
+        v = resume_check_baro(&c, FIRST_MS + 40U * (uint32_t)i, 500.0f - 30.0f * 0.04f * (float)i, a);
+      }
+      if (v != RESUME_CHECK_FIT) { ++bad; printf("BAD absurd h=%g v=%g phase=%u verdict=%u\n", states[k][0], states[k][1], phase, v); }
+    }
+  printf("absurd saved states: %d not refused as FIT (must be 0)\n", bad);
+  return bad;
+}
+
 /* Timeout: no barometer within the window. */
 static int timeout_case(void)
 {
@@ -392,5 +414,6 @@ int main(int argc, char **argv)
   if (argc > 1 && !strcmp(argv[1], "bench")) { int b = bench_cases(); gale_report(); return b ? 1 : 0; }
   if (argc > 1 && !strcmp(argv[1], "timeout")) return timeout_case();
   if (argc > 1 && !strcmp(argv[1], "fastfall")) return fastfall_cases();
+  if (argc > 1 && !strcmp(argv[1], "absurd")) return absurd_cases();
   return 2;
 }

@@ -93,7 +93,9 @@ static bool fc_recovery_inhibits_pyro(void){return false;}
  * Kalman start (HITL) or another internal launch. */
 static bool admitted, eval_stopped;
 static bool fc_recovery_flight_is_admitted(void){return admitted;}
-static void fc_recovery_request_eval_stop(void){eval_stopped=true;admitted=false;}
+extern volatile uint32_t g_fc_watchdog_resume_rejected;
+/* A refusal is decided under PRIMASK, rejected set before the stop. */
+static void fc_recovery_request_eval_stop(void){assert(mask&&g_fc_watchdog_resume_rejected);eval_stopped=true;admitted=false;}
 #define STATE_HISTORY_MASK (STATE_HISTORY-1)
 typedef struct {float alt, vel;} kf_svec;
 static kf_svec sv[STATE_HISTORY];

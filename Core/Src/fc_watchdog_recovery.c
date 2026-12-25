@@ -283,15 +283,25 @@ static void resume_decided(uint8_t verdict)
  * Acquisition feeds the barometer and evaluation polls the timeout; should
  * both decide at once, a rejection still stands (it is never cleared). */
 bool fc_watchdog_resume_unverified(void) { return resume_check_pending(&resume); }
+/* Each step decides under PRIMASK: the check leaves pending and a refusal
+ * sets g_fc_watchdog_resume_rejected as one step, so no other thread (the
+ * evaluator, acquisition) ever sees "not pending, not rejected" for a
+ * refused resume. Masked for one sample's sums, or once for the 3x3 solve. */
 void fc_watchdog_resume_baro(uint32_t t_ms, float alt, const float accel[3])
 {
+    if (!resume_check_pending(&resume)) return;
+    const uint32_t mask = __get_PRIMASK(); __disable_irq();
     if (resume_check_pending(&resume)) resume_decided(resume_check_baro(&resume, t_ms, alt, accel));
+    __set_PRIMASK(mask);
 }
 bool fc_watchdog_resume_poll(uint32_t t_ms)
 {
     if (!resume_check_pending(&resume)) return false;
-    resume_decided(resume_check_poll(&resume, t_ms));
-    return resume_check_pending(&resume);
+    const uint32_t mask = __get_PRIMASK(); __disable_irq();
+    if (resume_check_pending(&resume)) resume_decided(resume_check_poll(&resume, t_ms));
+    const bool pending = resume_check_pending(&resume);
+    __set_PRIMASK(mask);
+    return pending;
 }
 void fc_watchdog_recovery_boot(uint32_t flags)
 {

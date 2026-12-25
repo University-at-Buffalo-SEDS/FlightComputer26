@@ -40,6 +40,11 @@ uint8_t resume_check_verdict(const resume_saved *s, const resume_fit *f)
   float hl, vl;
   if (!finite_f(s->h) || !finite_f(s->v) || !resume_fit_solve(f, &hl, &vl))
     return RESUME_CHECK_FIT;
+  /* A saved state outside the airframe's envelope is not a flight: it would
+   * leave C1/C2 without a lower bound (or overflow v^2). */
+  if (!(s->v <= RESUME_CHECK_VMAX_POWERED_MPS && s->v >= -RESUME_CHECK_VMAX_POWERED_MPS &&
+        s->h <= RESUME_CHECK_HMAX_M && s->h >= -RESUME_CHECK_HMAX_M))
+    return RESUME_CHECK_FIT;
   const float g = RESUME_CHECK_G;
   const bool unpowered = s->phase >= RESUME_COAST;
   /* The fastest fall: from Coast on, drag-free from the saved energy down to

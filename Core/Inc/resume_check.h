@@ -77,6 +77,9 @@
  * fall after a failed drogue can be faster, and refusing it would leave the
  * drogue unfired. */
 #define RESUME_CHECK_VMAX_POWERED_MPS 420.0f
+/* The same ceiling as a height: a saved |h| above it, or a saved |v| above
+ * RESUME_CHECK_VMAX_POWERED_MPS, is refused as RESUME_CHECK_FIT. */
+#define RESUME_CHECK_HMAX_M 9000.0f
 #define RESUME_CHECK_REST_MPS   4.0f
 #define RESUME_CHECK_T_SCALE    1.1f
 #define RESUME_CHECK_T_PAD_S    0.5f

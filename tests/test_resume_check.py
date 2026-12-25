@@ -49,6 +49,9 @@ class ResumeCheckTests(unittest.TestCase):
         out = self.run_case('fastfall')
         self.assertIn('refused (must be 0)', out)
 
+    def test_an_absurd_saved_state_is_refused(self):
+        self.run_case('absurd')
+
     def test_acquisition_polls_the_timeout(self):
         # Ascent with the IMU, barometer and GPS all silent never runs the
         # evaluator; acquisition still polls, so the timeout reports NO_BARO.
@@ -123,6 +126,18 @@ int main(void)
         self.assertIn('g_fc_watchdog_resume_rejected', evaluate)
         # Every fresh barometer sample feeds the check.
         self.assertEqual(est.count('resume_note(t);'), 3)
+
+    def test_a_refusal_is_decided_masked(self):
+        src = (ROOT / 'Core/Src/fc_watchdog_recovery.c').read_text()
+        for sig in ('void fc_watchdog_resume_baro(', 'bool fc_watchdog_resume_poll('):
+            body = src[src.index(sig):]
+            body = body[:body.index('\n}\n')]
+            masked = body[body.index('__disable_irq();'):body.index('__set_PRIMASK(mask);')]
+            self.assertIn('resume_decided(', masked, sig)
+        decided = src[src.index('static void resume_decided('):]
+        decided = decided[:decided.index('\n}\n')]
+        self.assertLess(decided.index('g_fc_watchdog_resume_rejected = 1U;'),
+                        decided.index('fc_recovery_request_eval_stop();'))
 
     def test_checkpoints_need_an_admitted_flight(self):
         src = (ROOT / 'Core/Src/fc_watchdog_recovery.c').read_text()
