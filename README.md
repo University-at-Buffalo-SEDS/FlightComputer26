@@ -55,9 +55,10 @@ marker (including a PENDING Stop hold), persisted flight state and the
 underglow and buzzer settings; the tool lists them before flashing. Add
 `keep-settings` (or `--keep-settings`) to keep the store.
 
-A power loss during a store write does not need that erase: at start the FC
-undoes the cut-off write and keeps every older value; other damage is still
-refused (docs/watchdog.md, "Power loss during a store write").
+A power loss during a store write does not need that erase: during the boot
+phase every store check first undoes the cut-off write and keeps every older
+value; other damage is still refused (docs/watchdog.md, "Power loss during a
+store write").
 
 `factory` builds the combined bootloader and confirmed Slot A image;
 `bootloader`, `firmware`, and `ota` select the other image workflows. A normal

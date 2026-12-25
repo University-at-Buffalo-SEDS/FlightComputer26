@@ -56,31 +56,55 @@ silent fallback to another ignition attempt.
 
 ## Power loss during a store write
 
-At start, before the store is checked and before any other store user, the FC
-undoes a store write that a power loss cut off
+During the boot phase (from `persistent_store_boot_begin` until
+`persistent_store_runtime_start`, while MAIN is the only store user) every
+`persistent_store_init()` first undoes a store write that a power loss cut off
 (`launchcore_persist_repair_interrupted_strict` in `Core/Src/persistent_store.c`):
 an interrupted provisioning, an interrupted compaction or a torn last record.
+The first call is in `persistent_store_boot_begin`, before the boot identity
+and the controls are checked; the boot-time callers after it
+(`board_recovery_boot.c`, `board_recovery_floor.c`, `av_bay_underglow.c`,
+`flight_buzzer.c`, `flight_state_cache.c`) run it again, which changes nothing
+on a healthy store. After the boot phase `persistent_store_init()` only checks.
 Every value a write reported as stored stays; the value being written is the
 old or the new one; a store that was never provisioned starts as a new part
 (boot identity 1), as before. Without this the FC refused every
 FLIGHT_COMMAND after such a power loss until the store was erased.
 
+A boot-time store write that fails without a power loss (a program or verify
+error) can also leave a torn record. The failed write already turned the
+controls off, so they stay off for that boot unless a later write of a
+critical key succeeds and the full control checks pass again. The next
+boot-phase `persistent_store_init()` (later in the same boot, or at the next
+start) undoes the torn record.
+
 Damage no interrupted write leaves (a damaged record followed by more data, a
 damaged header, equal generations, read errors) is not changed and is still
 refused: the controls stay off and `g_persistent_store_errors` counts it. The
 reason is kept in RAM for the debugger and simulator probes:
-`g_persistent_store_boot_health` is the LaunchCore strict health after the
-repair (1 virgin, 2 healthy, 3 corrupt, 4 ambiguous, 0 unknown/read error) and
-`g_persistent_store_repairs` is 1 when this boot repaired the store. Nothing
-reports it over the network yet.
 
-A healthy store costs one strict probe at start, as before; the repair writes
-only when it finds an interrupted write. `tests/test_store_power_loss.py` runs
-the production store code over the LaunchCore journal on a model of the
-16-byte-programmed store, cutting power at every program unit and erase. It
-does not model the flash ECC of a half-programmed quadword; on the STM32H5 a
-read of one can raise NMI, which still blinks forever in `NMI_Handler` before
-the watchdog starts.
+- `g_persistent_store_boot_health` is the LaunchCore strict health after the
+  repair of the LAST boot-phase `persistent_store_init()` (1 virgin, 2 healthy,
+  3 corrupt, 4 ambiguous, 0 unknown/read error). A store that stays refused
+  reads 3, 4 or 0; a repaired store reads 1 or 2.
+- `g_persistent_store_repairs` is 1 when any boot-phase call this boot repaired
+  the store; it is never cleared until the next restart.
+
+Nothing reports these over the network yet.
+
+One rollback is possible in theory: a record that was written completely but
+later fails its CRC, with only erased flash after it, looks exactly like a
+torn append, so the repair drops it and the key reads its previous value. On
+the STM32H5 a changed flash word fails the ECC check instead of reading back
+as a valid but wrong value, so this is practically unreachable.
+
+Each boot-phase `persistent_store_init()` on a healthy store costs one strict
+probe, as before; the repair writes only when it finds an interrupted write.
+`tests/test_store_power_loss.py` runs the production store code over the
+LaunchCore journal on a model of the 16-byte-programmed store, cutting power
+at every program unit and erase. It does not model the flash ECC of a
+half-programmed quadword; on the STM32H5 a read of one can raise NMI, which
+still blinks forever in `NMI_Handler` before the watchdog starts.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
   probe) within the first second after power-up, 100 times at varied moments.

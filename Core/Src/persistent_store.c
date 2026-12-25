@@ -14,9 +14,10 @@ static _Atomic bool commissioning_hold,ownership_faulted;
 /*0unverified,1verified/legacy,2actual owned-published or cold strict COMPLETE. */
 static _Atomic uint8_t commissioning_complete;
 volatile uint32_t g_persistent_store_errors;
-/* Diagnostics of the last boot (RAM only): LaunchCore strict health after the
- * repair below (launchcore_persist_health_t; CORRUPT/AMBIGUOUS/UNKNOWN is why
- * the store was refused) and 1 when the repair undid an interrupted write. */
+/* Boot diagnostics (RAM only): LaunchCore strict health after the repair of
+ * the LAST boot-phase inspect (launchcore_persist_health_t; CORRUPT/AMBIGUOUS/
+ * UNKNOWN is why the store was refused) and 1 once any boot-phase inspect
+ * undid an interrupted write (sticky until restart). */
 volatile uint8_t g_persistent_store_boot_health __attribute__((used));
 volatile uint8_t g_persistent_store_repairs __attribute__((used));
 
@@ -66,8 +67,9 @@ static launchcore_persist_status_t inspect(void)
     launchcore_persist_strict_info_t info;
     launchcore_persist_status_t status;
     if (phase == 1U) {
-        /* Exclusive boot, before any other store user: first undo a write a
-         * power loss cut off (LaunchCore keeps every committed record; the
+        /* Exclusive boot phase (MAIN is the only store user), on every init
+         * until runtime_start: first undo a write a power loss or a failed
+         * boot write cut off (LaunchCore keeps every committed record; the
          * value being written is the old or the new one). Damage no
          * interrupted write leaves is not changed and stays refused below. */
         bool repaired = false;
