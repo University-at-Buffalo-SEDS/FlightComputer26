@@ -20,6 +20,76 @@ static bool within(uint32_t a,uint32_t n,uint32_t b,uint32_t s){return n<=s&&a>=
 static bool writable(uint32_t a,uint32_t n){return within(a,n,layout.slot_a_base,layout.slot_a_size)||within(a,n,layout.slot_b_base,layout.slot_b_size)||within(a,n,layout.metadata0_base,layout.metadata_size)||within(a,n,layout.metadata1_base,layout.metadata_size)||within(a,n,layout.persistent_data_base,layout.persistent_data_size);}
 static launchcore_storage_status_t init(void){return LAUNCHCORE_STORAGE_OK;}
 static void sector(uint32_t a,uint32_t *bank,uint32_t *number){if(a>=FLASH_BASE+FLASH_BANK_SIZE){*bank=FLASH_BANK_2;*number=(a-FLASH_BASE-FLASH_BANK_SIZE)/FLASH_SECTOR_SIZE;}else{*bank=FLASH_BANK_1;*number=(a-FLASH_BASE)/FLASH_SECTOR_SIZE;}}
+#ifdef BOARD_STORE_ECC_READS
+/* Application only (the bootloader never reads the store). A power loss while
+ * a store quadword is programmed can leave one that fails the flash ECC check
+ * (RM0481 FLASH_ECCDETR.ECCD). Reading it raises NMI; NMI_Handler asks
+ * storage_ecc_fault() first. In a store read such a quadword reads as zero,
+ * so LaunchCore sees damage (the boot repair drops a torn record), never a
+ * hang. An erased-looking quadword the ECC had to correct (one programmed
+ * bit, FLASH_ECCCORR.ECCC) cannot be programmed either and also reads as zero.
+ * The store is non-cacheable (MPU_Config), so every read reaches the flash.
+ * Flags: ECCC/ECCD record a new error only while clear, and a quadword still
+ * in the flash read buffer is not checked again, so each read first reads
+ * another store quadword, then clears both flags, with interrupts off. */
+volatile uint32_t g_store_ecc_faults __attribute__((used));    /* quadwords read as damaged */
+volatile uint32_t g_store_ecc_detection __attribute__((used)); /* FLASH_ECCDETR of the last double error */
+static volatile uint8_t store_read;
+static volatile bool store_ecc;
+#define STORE_ECC_OTHER_AREA (FLASH_ECCR_OBK_ECC | FLASH_ECCR_DATA_ECC | FLASH_ECCR_SYSF_ECC | FLASH_ECCR_OTP_ECC)
+static uint32_t flash_load32(uint32_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }
+bool storage_ecc_fault(void)
+{
+    const uint32_t detection = FLASH->ECCDETR;
+    if (store_read == 0U || (detection & FLASH_ECCR_ECCD) == 0U || (detection & STORE_ECC_OTHER_AREA) != 0U)
+        return false;
+    FLASH->ECCDETR = FLASH_ECCR_ECCD; /* write 1 to clear */
+    g_store_ecc_detection = detection;
+    store_ecc = true;
+    return true;
+}
+/* The NMI follows the load within a few cycles. Wait for it, bounded: a
+ * double error the NMI did not take is counted here instead. */
+static void ecc_settle(void)
+{
+    for (unsigned i = 0U; i < 64U && (FLASH->ECCDETR & FLASH_ECCR_ECCD) != 0U; ++i) __NOP();
+    if ((FLASH->ECCDETR & FLASH_ECCR_ECCD) != 0U) { FLASH->ECCDETR = FLASH_ECCR_ECCD; store_ecc = true; }
+}
+static void store_quad(uint32_t a, uint32_t word[4])
+{
+    const uint32_t masked = __get_PRIMASK();
+    __disable_irq();
+    store_read = 1U;
+    (void)flash_load32(a ^ 16U); /* another store quadword into the read buffer */
+    __DSB();
+    ecc_settle();
+    FLASH->ECCCORR = (FLASH->ECCCORR & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCC;
+    store_ecc = false;
+    for (unsigned i = 0U; i < 4U; ++i) word[i] = flash_load32(a + 4U * i);
+    __DSB();
+    __ISB();
+    ecc_settle();
+    const bool corrected = (FLASH->ECCCORR & FLASH_ECCR_ECCC) != 0U;
+    FLASH->ECCCORR = (FLASH->ECCCORR & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCC;
+    const bool erased = (word[0] & word[1] & word[2] & word[3]) == UINT32_MAX;
+    const bool damaged = store_ecc || (erased && corrected);
+    store_read = 0U;
+    __set_PRIMASK(masked);
+    if (damaged) { word[0] = word[1] = word[2] = word[3] = 0U; ++g_store_ecc_faults; }
+}
+static void store_copy(uint32_t a, void *data, uint32_t n)
+{
+    uint8_t *out = data;
+    for (uint32_t done = 0U, take; done < n; done += take) {
+        const uint32_t skip = (a + done) & 15U;
+        uint32_t word[4];
+        store_quad(a + done - skip, word);
+        take = 16U - skip;
+        if (take > n - done) take = n - done;
+        memcpy(out + done, (const uint8_t *)word + skip, take);
+    }
+}
+#endif
 /* H5 caches reads from internal flash. Disable it before modifying flash;
  * disabling invalidates stale lines. Restore the caller's original state on
  * every exit, including unlock/program failures. */
@@ -47,6 +117,23 @@ static launchcore_storage_status_t erase(uint32_t a, uint32_t n)
     return status;
 }
 
+/* Readback of a write. Store words go through the ECC-checked read. */
+static bool written(uint32_t a, const void *data, uint32_t n)
+{
+#ifdef BOARD_STORE_ECC_READS
+    if (within(a, n, layout.persistent_data_base, layout.persistent_data_size)) {
+        const uint8_t *expected = data;
+        for (uint32_t done = 0U, take; done < n; done += take) {
+            uint8_t got[16];
+            take = n - done > sizeof got ? sizeof got : n - done;
+            store_copy(a + done, got, take);
+            if (memcmp(got, expected + done, take)) return false;
+        }
+        return true;
+    }
+#endif
+    return !memcmp((const void *)(uintptr_t)a, data, n);
+}
 static launchcore_storage_status_t write_data(uint32_t a, const void *data, uint32_t n)
 {
     if (!data || !n || (a & 15u) || !writable(a, n)) return LAUNCHCORE_STORAGE_ERR_RANGE;
@@ -67,12 +154,16 @@ static launchcore_storage_status_t write_data(uint32_t a, const void *data, uint
         }
         (void)HAL_FLASH_Lock();
         /* Verify while cache is disabled, before restoring normal execution. */
-        if (status == LAUNCHCORE_STORAGE_OK && memcmp((const void *)(uintptr_t)a, data, n))
+        if (status == LAUNCHCORE_STORAGE_OK && !written(a, data, n))
             status = LAUNCHCORE_STORAGE_ERR_VERIFY;
     }
     if (cached && HAL_ICACHE_Enable() != HAL_OK) status = LAUNCHCORE_STORAGE_ERR_WRITE;
     return status;
 }
-static launchcore_storage_status_t read_data(uint32_t a,void *data,uint32_t n){if(!data||!within(a,n,LAUNCHCORE_INTERNAL_FLASH_BASE,LAUNCHCORE_INTERNAL_FLASH_SIZE))return LAUNCHCORE_STORAGE_ERR_RANGE;memcpy(data,(const void *)(uintptr_t)a,n);return LAUNCHCORE_STORAGE_OK;}
+static launchcore_storage_status_t read_data(uint32_t a,void *data,uint32_t n){if(!data||!within(a,n,LAUNCHCORE_INTERNAL_FLASH_BASE,LAUNCHCORE_INTERNAL_FLASH_SIZE))return LAUNCHCORE_STORAGE_ERR_RANGE;
+#ifdef BOARD_STORE_ECC_READS
+if(within(a,n,layout.persistent_data_base,layout.persistent_data_size)){store_copy(a,data,n);return LAUNCHCORE_STORAGE_OK;}
+#endif
+memcpy(data,(const void *)(uintptr_t)a,n);return LAUNCHCORE_STORAGE_OK;}
 static launchcore_storage_status_t mapped(void){return LAUNCHCORE_STORAGE_OK;}static bool executable(uint32_t a){return a>=BOARD_VECTOR_TABLE&&a<BOARD_SLOT_A_BASE+BOARD_SLOT_A_SIZE;}static const launchcore_storage_layout_t *get_layout(void){return &layout;}
 const launchcore_storage_driver_t launchcore_board_storage_driver={.init=init,.erase=erase,.write=write_data,.read=read_data,.enable_memory_mapped=mapped,.is_executable_addr=executable,.layout=get_layout};

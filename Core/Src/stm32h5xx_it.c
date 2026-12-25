@@ -23,6 +23,8 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "fcapi.h"
+#include "board_watchdog.h"
+#include <stdbool.h>
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -47,7 +49,7 @@
 
 /* Private function prototypes -----------------------------------------------*/
 /* USER CODE BEGIN PFP */
-
+bool storage_ecc_fault(void); /* Bootloader/storage_internal_flash.c */
 /* USER CODE END PFP */
 
 /* Private user code ---------------------------------------------------------*/
@@ -163,7 +165,14 @@ extern TIM_HandleTypeDef htim6;
 void NMI_Handler(void)
 {
   /* USER CODE BEGIN NonMaskableInt_IRQn 0 */
-
+  /* A flash ECC double error in a persistent store read: the read counts the
+   * quadword as damaged and the boot continues (the store repair drops it). */
+  if (storage_ecc_fault()) return;
+  /* Any other NMI before the watchdog runs: nothing would ever end the blink
+   * loop below, so reset now. RCC->RSR keeps an earlier IWDG reset flag until
+   * board_watchdog_start() reads it, so a flight resume is not lost. After the
+   * watchdog starts, blink until it resets the board (an IWDG reset). */
+  if (g_watchdog_started == 0U) NVIC_SystemReset();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)

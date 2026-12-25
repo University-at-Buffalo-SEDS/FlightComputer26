@@ -333,6 +333,9 @@ int main(void) {
 #define MPU_REGION_NUMBER0 0
 #define MPU_REGION_NUMBER1 1
 #define MPU_REGION_NUMBER2 2
+#define MPU_REGION_NUMBER3 3
+#define BOARD_PERSIST_BASE 0x0807C000u
+#define BOARD_PERSIST_SIZE 0x00004000u
 #define MPU_ATTRIBUTES_NUMBER0 0
 #define MPU_ATTRIBUTES_NUMBER1 1
 #define MPU_REGION_ALL_RO 0
@@ -345,7 +348,7 @@ int main(void) {
 static _Alignas(32) uint8_t retained_test[4096];
 typedef struct {unsigned Enable,Number;uintptr_t BaseAddress,LimitAddress;unsigned AttributesIndex,AccessPermission,DisableExec,IsShareable;} MPU_Region_InitTypeDef;
 typedef struct {unsigned Number,Attributes;} MPU_Attributes_InitTypeDef;
-static MPU_Region_InitTypeDef regions[3];
+static MPU_Region_InitTypeDef regions[4];
 static unsigned configured,attributes[2],enabled;
 static void HAL_MPU_Disable(void) {enabled=0;}
 static void HAL_MPU_ConfigRegion(const MPU_Region_InitTypeDef *p) {regions[p->Number]=*p;configured++;}
@@ -357,13 +360,17 @@ int main(void) {
  MPU_Config();assert(enabled);
  (void)retained_test;
 #if BOARD_WATCHDOG_ENABLE
- assert(configured==3 && attributes[regions[2].AttributesIndex]==MPU_NOT_CACHEABLE);
+ assert(configured==4 && attributes[regions[2].AttributesIndex]==MPU_NOT_CACHEABLE);
  assert(regions[2].BaseAddress==(uintptr_t)retained_test);
  assert(regions[2].LimitAddress==(uintptr_t)retained_test+sizeof(retained_test)-1);
  assert(regions[2].AccessPermission==MPU_REGION_ALL_RW && regions[2].DisableExec);
 #else
- assert(configured==2);
+ assert(configured==3);
 #endif
+ /* The persistent store is non-cacheable so each read reaches the flash ECC check. */
+ assert(regions[3].Enable && regions[3].BaseAddress==0x0807C000u && regions[3].LimitAddress==0x0807FFFFu);
+ assert(attributes[regions[3].AttributesIndex]==MPU_NOT_CACHEABLE);
+ assert(regions[3].AccessPermission==MPU_REGION_ALL_RW && regions[3].DisableExec);
 }
 '''
         with tempfile.TemporaryDirectory() as directory:

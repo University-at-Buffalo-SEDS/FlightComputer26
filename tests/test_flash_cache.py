@@ -11,6 +11,7 @@ class FlashCacheTests(unittest.TestCase):
         source=source[source.index('static launchcore_storage_status_t erase('):source.index('static launchcore_storage_status_t read_data(')]
         code=r'''
 #include <assert.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stddef.h>
 #include <string.h>

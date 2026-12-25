@@ -135,6 +135,9 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
 )
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     LAUNCHCORE_SIGNING=${_launchcore_signing_value}
+    # Bootloader/storage_internal_flash.c: ECC-checked persistent store reads
+    # (application only; the bootloader never reads the store).
+    BOARD_STORE_ECC_READS=1
     # Bootloader/board_launchcore_config.h: the same LaunchCore options
     # (bootloader version, one bootloader copy) in the application and the
     # bootloader.

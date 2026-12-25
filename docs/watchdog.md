@@ -67,9 +67,15 @@ and the controls are checked; the boot-time callers after it
 `flight_buzzer.c`, `flight_state_cache.c`) run it again, which changes nothing
 on a healthy store. After the boot phase `persistent_store_init()` only checks.
 Every value a write reported as stored stays; the value being written is the
-old or the new one; a store that was never provisioned starts as a new part
-(boot identity 1), as before. Without this the FC refused every
-FLIGHT_COMMAND after such a power loss until the store was erased.
+old or the new one. Without this the FC refused every FLIGHT_COMMAND after
+such a power loss until the store was erased.
+
+A bank that holds no journal commit (an interrupted provisioning, or bytes an
+older layout left there) is erased without being refused, as on the Valve and
+Actuator boards. With no committed bank left the store is VIRGIN, and the boot
+provisions boot identity 1 exactly like a new part: there is no stored value
+to keep, and none is invented. Only `g_persistent_store_repairs` (1) shows
+that it happened; the FC does not report it over the network.
 
 A boot-time store write that fails without a power loss (a program or verify
 error) can also leave a torn record. The failed write already turned the
@@ -102,13 +108,69 @@ Each boot-phase `persistent_store_init()` on a healthy store costs one strict
 probe, as before; the repair writes only when it finds an interrupted write.
 `tests/test_store_power_loss.py` runs the production store code over the
 LaunchCore journal on a model of the 16-byte-programmed store, cutting power
-at every program unit and erase. It does not model the flash ECC of a
-half-programmed quadword; on the STM32H5 a read of one can raise NMI, which
-still blinks forever in `NMI_Handler` before the watchdog starts.
+at every program unit and erase.
+
+### A half-programmed flash word (ECC)
+
+A power loss while the H5 programs a 16-byte flash word can leave one whose
+ECC no longer matches. Reading it sets `FLASH_ECCDETR.ECCD` and raises NMI.
+`NMI_Handler` used to blink forever, and before the watchdog starts (and on a
+cold start the IWDG is not running) nothing ended that: the FC was dead.
+
+- Every store read in the application goes through
+  `Bootloader/storage_internal_flash.c` one flash word at a time, with
+  interrupts off for that word (well under a microsecond). It first reads
+  another store word (so the word is not served from the flash read buffer),
+  clears `ECCC`/`ECCD` (a new error is recorded only while both are clear),
+  then reads the word. `NMI_Handler` first asks `storage_ecc_fault()`: a
+  double error during such a read (not in OTP, OBK, system or high-cycle data
+  flash) is cleared and the handler returns. The word then reads as zero, so
+  LaunchCore sees damage: a torn record or an uncommitted bank is repaired as
+  above, other damage is refused. The reader waits a bounded time for the NMI
+  and counts a double error the NMI did not take itself.
+- An erased-looking word that the ECC corrected (one programmed bit,
+  `FLASH_ECCCORR.ECCC`) cannot be programmed either; it also reads as zero, so
+  the repair removes it instead of the next write failing.
+- The write readback uses the same read, so a word that fails the ECC check
+  after programming is a verify error, not an NMI.
+- The store (0x0807C000, 16 KiB) is non-cacheable (MPU region 3 in
+  `MPU_Config`), so the ICACHE never serves a store word without the ECC check.
+- The bootloader never reads the store; it is built without this code
+  (`BOARD_STORE_ECC_READS` is set for the application only) and is unchanged.
+- Any other NMI before the watchdog runs now resets the board
+  (`NVIC_SystemReset`) instead of blinking forever. `RCC->RSR` keeps an earlier
+  IWDG reset flag until `board_watchdog_start()` reads it, so a flight resume
+  after an in-flight watchdog reset still sees it. After the watchdog has
+  started an NMI still blinks until the IWDG resets the board, as before. In a
+  `--no-watchdog` build every such NMI resets.
+- Diagnostics: `g_store_ecc_faults` counts words read as damaged (every read
+  of one counts), `g_store_ecc_detection` holds `FLASH_ECCDETR` of the last
+  double error (its `ADDR_ECC` field shows which flash word).
+
+A store read is slower than before: each 16-byte word is an uncached flash
+read plus a second one and a few flash register accesses. The store is read at
+boot and when a store value is written (in flight only on a new FLIGHT_STATE
+from the station, in the network task); no sensor, estimator or control loop
+reads it.
+
+`tests/test_store_flash_ecc.py` compiles this driver, the production
+`NMI_Handler` and the store boot over a model of the H5 flash ECC (flags that
+record only while clear, a one-word read buffer, an NMI taken at once, later
+or never, interrupts that set `ECCC`). It does not prove the real H5 timing,
+register semantics or the MPU/ICACHE bypass; the bench checks below do.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
   probe) within the first second after power-up, 100 times at varied moments.
   After each, the FC must come up, answer on CAN and accept a FLIGHT_COMMAND.
+- [ ] Bench, debugger attached, no gas, no igniter: start a store write and
+  cut power during it (or interrupt a quadword program with a reset from the
+  debugger) until a boot shows `g_store_ecc_faults` above 0. The FC must
+  finish booting, `controls_ready` must be 1 after the repair, and
+  `g_store_ecc_detection` must show `ECCD` with an `ADDR_ECC` inside the store.
+- [ ] Bench: with the debugger, read a store word twice in a row and check that
+  a damaged word reads as zero both times (MPU non-cacheable store, ICACHE on).
+- [ ] Bench: measure the boot time from reset to the first CAN frame before
+  and after this change.
 
 ## Installation and validation
 

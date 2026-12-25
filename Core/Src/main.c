@@ -25,6 +25,7 @@
 #include "persistent_store.h"
 #include "board_watchdog.h"
 #include "fc_watchdog_recovery.h"
+#include "board_config.h" /* BOARD_PERSIST_BASE/SIZE for MPU_Config */
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
@@ -689,6 +690,18 @@ void MPU_Config(void)
   MPU_InitStruct.AttributesIndex = MPU_ATTRIBUTES_NUMBER0;
   HAL_MPU_ConfigRegion(&MPU_InitStruct);
 #endif
+  /* The LaunchCore persistent store, non-cacheable: the ICACHE then never
+   * holds a store quadword, so every store read reaches the flash and its ECC
+   * check (Bootloader/storage_internal_flash.c). Read/write (programming
+   * writes the flash address), never executed. */
+  MPU_InitStruct.Number = MPU_REGION_NUMBER3;
+  MPU_InitStruct.BaseAddress = BOARD_PERSIST_BASE;
+  MPU_InitStruct.LimitAddress = BOARD_PERSIST_BASE + BOARD_PERSIST_SIZE - 1U;
+  MPU_InitStruct.AttributesIndex = MPU_ATTRIBUTES_NUMBER0;
+  MPU_InitStruct.AccessPermission = MPU_REGION_ALL_RW;
+  MPU_InitStruct.DisableExec = MPU_INSTRUCTION_ACCESS_DISABLE;
+  MPU_InitStruct.IsShareable = MPU_ACCESS_NOT_SHAREABLE;
+  HAL_MPU_ConfigRegion(&MPU_InitStruct);
   /* Enables the MPU */
   HAL_MPU_Enable(MPU_PRIVILEGED_DEFAULT);
 
