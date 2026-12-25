@@ -36,7 +36,8 @@ static void sector(uint32_t a,uint32_t *bank,uint32_t *number){if(a>=FLASH_BASE+
 volatile uint32_t g_store_ecc_faults __attribute__((used));    /* quadwords read as damaged */
 volatile uint32_t g_store_ecc_detection __attribute__((used)); /* FLASH_ECCDETR of the last store double error */
 volatile uint32_t g_store_ecc_foreign __attribute__((used));   /* errors in another word during a store read */
-static volatile uint8_t store_read, store_late;
+static volatile uint8_t store_read;
+static volatile uint32_t store_late; /* a counted store double error whose NMI has not come */
 static volatile uint32_t store_addr; /* the store quadword being read */
 static volatile bool store_ecc;
 #define STORE_ECC_AREA (FLASH_ECCR_OBK_ECC | FLASH_ECCR_DATA_ECC | FLASH_ECCR_BK_ECC | FLASH_ECCR_SYSF_ECC | FLASH_ECCR_OTP_ECC)
