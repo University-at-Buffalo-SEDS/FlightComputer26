@@ -59,6 +59,7 @@ static struct {uint32_t ODR;} gpio;
 #define PYRO_PORT (&gpio)
 static uint8_t board_recovery_manual_time_retired(uint64_t source){(void)source;return 0;}
 static bool persistent_store_controls_ready(void){return store_ready;}
+static __attribute__((unused)) bool persistent_store_recovery_ready(void){return true;} /* a valid store */
 static bool persistent_store_publish_commission_complete(void){return store_ready;}
 static uint32_t __get_PRIMASK(void){return irq;}
 static void __disable_irq(void){irq=1;}

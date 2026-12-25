@@ -109,6 +109,7 @@ static void __set_PRIMASK(uint32_t mask) {irq=mask;}
 static bool reset_active(void) {return false;}
 static bool fc_recovery_control_monitor_preflight(void) {return true;}
 static bool persistent_store_controls_ready(void) {return true;}
+static __attribute__((unused)) bool persistent_store_recovery_ready(void){return true;} /* a valid store */
 static bool fc_watchdog_can_actuate(void) {return true;}
 static void deployment_pulse_cancel_locked(void) {cancelled++;}
 static void fc_recovery_ota_reset_retire_locked(void) {}

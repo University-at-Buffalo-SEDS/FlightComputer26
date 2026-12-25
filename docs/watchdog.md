@@ -131,11 +131,11 @@ inhibit deployment either, the same as after a station Launch. On a boot
 without an admitted resume, the store still gates Postinit and Launch;
 Kalman stop and OTA reset stay refused for any admitted flight.
 
-A commissioning marker restored at boot still refuses the resume, even when
-the store it came from is damaged. That choice is open; to flip it, build
-with `-DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=0`. The resume then drops the
-hold that boot restored from a marker when the store is not recovery-ready.
-A marker in a healthy store and every other hold still refuse.
+A commissioning marker refuses the resume only when it came from a valid
+store (decided 2026-12-24). The resume drops the hold that boot restored
+from a marker when the store is not recovery-ready; a marker in a healthy
+store and every other hold still refuse. The old behaviour, where any
+restored marker refuses, is `-DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=1`.
 `tests/test_resume_without_store.py` covers both settings.
 
 Missing/corrupt/stale records or a failed recovery clock inhibit launch and

@@ -29,6 +29,8 @@ static unsigned irq,highs,lows,commits,finals,wakes,arms,historical;
 static bool quiet,ready=true,durable,io_error,stop_in_io,arm_ready,seal_error;
 static bool store_ready=true;
 static bool persistent_store_controls_ready(void){return store_ready;}
+static bool store_damaged; /* a store that is not recovery-ready */
+static __attribute__((unused)) bool persistent_store_recovery_ready(void){return !store_damaged;}
 static bool persistent_store_publish_commission_complete(void){return store_ready;}
 static uint8_t actual=5;
 static uint32_t seal;

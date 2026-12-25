@@ -60,15 +60,16 @@ bool fc_recovery_command_admissible(uint32_t command, bool internal);
 bool fc_recovery_request_sensor_restart(void);
 bool fc_recovery_take_sensor_restart(void);
 void fc_recovery_restore_commissioning_hold(void);
-/* Open question: should a commissioning marker read from a damaged
- * persistent store still refuse an in-flight watchdog resume?
- * 1 (today): yes. Boot restores the marker's hold (main.c) before watchdog
- *   replay, so the resume and its automatic deployment are refused.
- * 0: fc_recovery_restore_admitted_flight() drops that boot-restored hold
- *   when the store is not recovery-ready; a marker in a healthy store and
- *   every other hold still refuse. See docs/watchdog.md. */
+/* Does a commissioning marker read from a damaged persistent store refuse
+ * an in-flight watchdog resume? Decided 2026-12-24: no, only a marker in a
+ * valid store does.
+ * 0 (default): fc_recovery_restore_admitted_flight() drops the hold boot
+ *   restored from the marker (main.c) when the store is not recovery-ready;
+ *   a marker in a healthy store and every other hold still refuse.
+ * 1: any restored marker refuses the resume and its automatic deployment.
+ * See docs/watchdog.md. */
 #ifndef FC_COMMISSIONING_MARKER_BLOCKS_RESUME
-#define FC_COMMISSIONING_MARKER_BLOCKS_RESUME 1
+#define FC_COMMISSIONING_MARKER_BLOCKS_RESUME 0
 #endif
 /* RESET-only OTA observation. No authority for flash or generic resources.
  * Call retire only while the existing short IRQ owner is held. */

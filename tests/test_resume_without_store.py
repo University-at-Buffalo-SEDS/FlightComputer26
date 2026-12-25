@@ -70,12 +70,9 @@ OWNER_CASES = r'''
  }else
 '''
 
-# Built only with -DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=0 (the open
-# question flipped): a marker read from a damaged store no longer refuses.
-FLIP_STUB = r'''
-static bool store_damaged;
-static bool persistent_store_recovery_ready(void){return !store_damaged;}
-'''
+# The default (FC_COMMISSIONING_MARKER_BLOCKS_RESUME 0, decided 2026-12-24):
+# a marker read from a damaged store no longer refuses; with =1 it does.
+FLIP_STUB = ''  # store_damaged is in the owner fixture's stub
 FLIP_CASES = r'''
  if(!strcmp(argv[1],"flip_marker_damaged")){
   store_ready=false;store_damaged=true;fc_recovery_restore_commissioning_hold();
@@ -83,6 +80,11 @@ FLIP_CASES = r'''
   assert(!fc_recovery_holds_sequence()&&!fc_recovery_inhibits_pyro()&&!fc_recovery_abort_latched());
   deployment_pulse_start(false,false);assert(highs==1&&gpio.ODR==1);
   fc_recovery_control_service();assert(!seal&&gpio.ODR==1); /* no deferred Stop seal */
+ }else if(!strcmp(argv[1],"old_marker_damaged")){
+  /* -DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=1: any restored marker refuses. */
+  store_ready=false;store_damaged=true;fc_recovery_restore_commissioning_hold();
+  assert(!fc_recovery_restore_admitted_flight()&&!fc_recovery_flight_is_admitted());
+  deployment_pulse_start(false,false);assert(highs==0&&!gpio.ODR);
  }else if(!strcmp(argv[1],"flip_marker_healthy")){
   store_ready=false;fc_recovery_restore_commissioning_hold();
   assert(!fc_recovery_restore_admitted_flight()&&!fc_recovery_flight_is_admitted());
@@ -133,6 +135,7 @@ static uint32_t seal, tick;
 static bool store_ready = true;
 static uint8_t board_recovery_manual_time_retired(uint64_t s) { (void)s; return 0; }
 static bool persistent_store_controls_ready(void) { return store_ready; }
+static __attribute__((unused)) bool persistent_store_recovery_ready(void){return true;} /* a valid store */
 static bool persistent_store_publish_commission_complete(void) { return store_ready; }
 static uint32_t __get_PRIMASK(void) { return irq; }
 static void __disable_irq(void) { irq = 1; }
@@ -347,7 +350,7 @@ class ResumeWithoutStoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp)
             c = p / 'owner.c'
-            c.write_text(owner_fixture.STUB + actual('fc_recovery_owner.c', 'deployment_pulse.c') + main)
+            c.write_text(owner_fixture.STUB + FLIP_STUB + actual('fc_recovery_owner.c', 'deployment_pulse.c') + main)
             exe = p / 'owner'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                             '-I', str(ROOT / 'Core/Inc'), str(c), '-o', str(exe)], check=True)
@@ -358,7 +361,23 @@ class ResumeWithoutStoreTests(unittest.TestCase):
                     r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=30)
                     self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_commissioning_marker_flip_is_one_define(self):
+    def test_commissioning_marker_old_behaviour_is_one_define(self):
+        main = owner_fixture.MAIN.replace(' if(!strcmp(argv[1],"store_unready")){',
+                                          OWNER_CASES + FLIP_CASES + ' if(!strcmp(argv[1],"store_unready")){', 1)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp)
+            c = p / 'old.c'
+            c.write_text(owner_fixture.STUB + FLIP_STUB + actual('fc_recovery_owner.c', 'deployment_pulse.c') + main)
+            exe = p / 'old'
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                            '-DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=1', '-I', str(ROOT / 'Core/Inc'), str(c),
+                            '-o', str(exe)], check=True)
+            for case in ['old_marker_damaged', 'flip_marker_healthy', 'resume_store_unready']:
+                with self.subTest(case=case):
+                    r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=30)
+                    self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_commissioning_marker_damaged_store_does_not_refuse_by_default(self):
         main = owner_fixture.MAIN.replace(' if(!strcmp(argv[1],"store_unready")){',
                                           OWNER_CASES + FLIP_CASES + ' if(!strcmp(argv[1],"store_unready")){', 1)
         with tempfile.TemporaryDirectory() as tmp:
@@ -367,7 +386,7 @@ class ResumeWithoutStoreTests(unittest.TestCase):
             c.write_text(owner_fixture.STUB + FLIP_STUB + actual('fc_recovery_owner.c', 'deployment_pulse.c') + main)
             exe = p / 'flip'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                            '-DFC_COMMISSIONING_MARKER_BLOCKS_RESUME=0', '-I', str(ROOT / 'Core/Inc'), str(c),
+                            '-I', str(ROOT / 'Core/Inc'), str(c),
                             '-o', str(exe)], check=True)
             cases = ['flip_marker_damaged', 'flip_marker_healthy', 'flip_stop_damaged', 'flip_marker_after_runtime',
                      'resume_store_unready'] + [f'hold_{h}_{s}' for h in HOLDS
