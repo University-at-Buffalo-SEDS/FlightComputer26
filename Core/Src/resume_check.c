@@ -40,7 +40,13 @@ uint8_t resume_check_verdict(const resume_saved *s, const resume_fit *f)
   float hl, vl;
   if (!finite_f(s->h) || !finite_f(s->v) || !resume_fit_solve(f, &hl, &vl))
     return RESUME_CHECK_FIT;
-  const float g = RESUME_CHECK_G, vmax = RESUME_CHECK_VMAX_MPS;
+  const float g = RESUME_CHECK_G;
+  const bool unpowered = s->phase >= RESUME_COAST;
+  /* The fastest fall: from Coast on, drag-free from the saved energy down to
+   * RESUME_CHECK_M_H below the launch frame; with thrust possibly left, the
+   * fall from the airframe's ceiling. */
+  const float hmax = (s->h > 0.0f ? s->h : 0.0f) + RESUME_CHECK_M_H;
+  const float vmax = unpowered ? sqrtf(s->v * s->v + 2.0f * g * hmax) : RESUME_CHECK_VMAX_POWERED_MPS;
   const uint32_t mid = f->t0 + (uint32_t)(f->last - f->t0) / 2U;
   const float t = (float)(s->gap_ms + (uint32_t)(mid - s->boot_ms)) * 0.001f;
   const float tp = RESUME_CHECK_T_SCALE * t + RESUME_CHECK_T_PAD_S;
@@ -50,7 +56,6 @@ uint8_t resume_check_verdict(const resume_saved *s, const resume_fit *f)
   const float tc = (v0 + vmax) / g;
   const float drop = tp <= tc ? v0 * tp - 0.5f * g * tp * tp
                               : v0 * tc - 0.5f * g * tc * tc - vmax * (tp - tc);
-  const bool unpowered = s->phase >= RESUME_COAST;
   const float up = s->v > 0.0f ? s->v : 0.0f;
   if (hl < s->h + drop - RESUME_CHECK_M_H) return RESUME_CHECK_LOW;
   if (unpowered && hl > s->h + up * up / (2.0f * g) + RESUME_CHECK_M_H) return RESUME_CHECK_HIGH;

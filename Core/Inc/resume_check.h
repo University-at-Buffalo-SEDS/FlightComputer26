@@ -20,8 +20,11 @@
  * RESUME_CHECK_T_PAD_S (the LSI-timed gap is not exact, so T+ only widens):
  *
  *   C1 altitude. Gravity is the only force that pulls the vehicle down
- *      faster than it was going, and nothing falls faster than
- *      RESUME_CHECK_VMAX_MPS:
+ *      faster than it was going, and nothing falls faster than VMAX: from
+ *      Coast on the drag-free speed its saved energy gives at the ground,
+ *      sqrt(v^2 + 2g (max(h, 0) + M_H)) (a nose-down fall after a failed
+ *      drogue, however fast, stays under it); before Coast, with thrust
+ *      possibly left, RESUME_CHECK_VMAX_POWERED_MPS:
  *        h_l >= h + integral over T+ of max(min(v, 0) - g t, -VMAX) - M_H.
  *      From Coast on (no thrust) nothing climbs above its ballistic apogee:
  *        h_l <= h + max(v, 0)^2 / 2g + M_H.
@@ -69,7 +72,11 @@
 #define RESUME_CHECK_G          9.80665f
 #define RESUME_CHECK_M_H        30.0f    /* m: barometer noise, gusts, the fit */
 #define RESUME_CHECK_M_V        5.0f     /* m/s */
-#define RESUME_CHECK_VMAX_MPS   150.0f   /* DR_MAX_MPS: no descent is faster */
+/* Drag-free fall from 9 km, above any apogee this airframe reaches (its
+ * simulated apogees are a few km). Not DR_MAX_MPS (150 m/s): a nose-down
+ * fall after a failed drogue can be faster, and refusing it would leave the
+ * drogue unfired. */
+#define RESUME_CHECK_VMAX_POWERED_MPS 420.0f
 #define RESUME_CHECK_REST_MPS   4.0f
 #define RESUME_CHECK_T_SCALE    1.1f
 #define RESUME_CHECK_T_PAD_S    0.5f

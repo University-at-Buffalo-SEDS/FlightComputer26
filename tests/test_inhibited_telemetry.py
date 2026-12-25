@@ -42,6 +42,8 @@ static void for_ascent_predict(unsigned conf, unsigned char *imu)
 { (void)conf; (void)imu; estimator++; }
 static void descent_publish(unsigned conf) { (void)conf; estimator++; }
 static void ascent_gps(unsigned conf) { (void)conf; }
+static unsigned now_ms(void) { return 0; }
+static int fc_watchdog_resume_poll(unsigned t) { (void)t; return 0; }
 ''' + entry + r'''
 int main(void) {
   allowed=0; sensor_thread_entry(0);

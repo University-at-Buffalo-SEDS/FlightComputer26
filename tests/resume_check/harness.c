@@ -315,6 +315,54 @@ static void gale_report(void)
   printf("carried by hand, barometer noise 2 m: %ld/%ld matched (residual, reported)\n", m2, n2);
 }
 
+/* Failed drogue: a nose-down fall from a 4.5 km apogee with almost no drag
+ * (terminal 340 m/s), reset at any time while faster than 150 m/s, back
+ * after gaps of 0.5-20 s still in the air: every resume must match (it
+ * must stay free to fire the drogue and the main). */
+static int fastfall_cases(void)
+{
+  const double k = G / (340.0 * 340.0);
+  int bad = 0, n = 0;
+  double vfast = 0.0;
+  for (double tr = 0.0; ; tr += 0.5) {
+    double h = 4500.0, v = 0.0;
+    for (double u = 0.0; u < tr; u += 0.001) { v += (-G + k * v * v) * 0.001; h += v * 0.001; }
+    if (h < 300.0) break;
+    if (v > -150.0) continue;
+    for (unsigned gi = 0; gi < 6; ++gi) {
+      const double gap = gaps[gi];
+      double hh = h, vv = v;
+      for (double u = 0.0; u < gap + (FIRST_MS - BOOT_MS) * 0.001; u += 0.001) {
+        vv += (-G + k * vv * vv) * 0.001; hh += vv * 0.001;
+      }
+      for (int i = 0; i < 40; ++i) {
+        live_traj[i].h = hh; live_traj[i].v = vv; live_traj[i].chute = 0;
+        for (int j = 0; j < 40; ++j) { vv += (-G + k * vv * vv) * 0.001; hh += vv * 0.001; }
+      }
+      if (live_traj[39].h < 50.0) continue;
+      if (-live_traj[24].v > vfast) vfast = -live_traj[24].v;
+      resume_check c;
+      const resume_saved saved = { (float)h, (float)v, (uint8_t)(gi & 1U ? 5 : 7), (uint32_t)(gap * 1000.0), BOOT_MS };
+      resume_check_begin(&c, &saved);
+      uint8_t verdict = RESUME_CHECK_PENDING;
+      for (int i = 0; i < 40 && verdict == RESUME_CHECK_PENDING; ++i) {
+        /* The drag along the body, and a tumble's wobble. */
+        const double d = k * live_traj[i].v * live_traj[i].v;
+        float a[3] = { (float)(0.05 * G * sin(0.9 * i)), (float)(0.05 * G * cos(0.7 * i)), (float)d };
+        verdict = resume_check_baro(&c, FIRST_MS + 40U * (uint32_t)i, (float)(live_traj[i].h + 0.5 * gauss()), a);
+      }
+      ++n;
+      if (verdict != RESUME_CHECK_MATCH) {
+        ++bad;
+        if (bad < 10) printf("BAD fast fall refused: tr=%.1f gap=%.1f v=%.0f live_v=%.0f verdict=%u\n",
+                             tr, gap, v, live_traj[24].v, verdict);
+      }
+    }
+  }
+  printf("fast fall: %d resumes up to %.0f m/s, %d refused (must be 0)\n", n, vfast, bad);
+  return bad || n < 20;
+}
+
 /* Timeout: no barometer within the window. */
 static int timeout_case(void)
 {
@@ -343,5 +391,6 @@ int main(int argc, char **argv)
   if (argc > 1 && !strcmp(argv[1], "flight")) return flight_cases(true) ? 1 : 0;
   if (argc > 1 && !strcmp(argv[1], "bench")) { int b = bench_cases(); gale_report(); return b ? 1 : 0; }
   if (argc > 1 && !strcmp(argv[1], "timeout")) return timeout_case();
+  if (argc > 1 && !strcmp(argv[1], "fastfall")) return fastfall_cases();
   return 2;
 }

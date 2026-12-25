@@ -45,6 +45,19 @@ class ResumeCheckTests(unittest.TestCase):
         self.assertIn('matched (must be 0)', out)
         self.assertRegex(out, r'bench: \d+ still/carried resumes, \d+ refused by the IMU, 0 matched')
 
+    def test_a_fast_fall_after_a_failed_drogue_resumes(self):
+        out = self.run_case('fastfall')
+        self.assertIn('refused (must be 0)', out)
+
+    def test_acquisition_polls_the_timeout(self):
+        # Ascent with the IMU, barometer and GPS all silent never runs the
+        # evaluator; acquisition still polls, so the timeout reports NO_BARO.
+        src = (ROOT / 'Core/Src/sensor_thread.c').read_text()
+        loop = src[src.index('void sensor_thread_entry(ULONG _)'):]
+        loop = loop[loop.index('  for (;;)'):]
+        loop = loop[:loop.index('    if (conf & option(Using_Ascent_KF))')]
+        self.assertIn('(void)fc_watchdog_resume_poll(now_ms());', loop)
+
     def test_no_window_is_a_mismatch(self):
         self.run_case('timeout')
 

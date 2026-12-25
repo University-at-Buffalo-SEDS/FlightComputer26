@@ -58,10 +58,15 @@ compared with the restored newest altitude `h`, velocity `v` and phase, with
 `T+ = 1.1 T + 0.5 s`:
 
 - altitude: `h_l >= h + (the most it can fall in T+: gravity from min(v, 0),
-  never faster than 150 m/s) - 30 m`; from Coast on also
+  never faster than VMAX) - 30 m`; from Coast on also
   `h_l <= h + max(v, 0)^2 / 2g + 30 m` (no climb above the ballistic apogee);
-- velocity: `v_l >= max(min(v, 0) - g T+, -150 m/s) - 5 m/s`; from Coast on
+- velocity: `v_l >= max(min(v, 0) - g T+, -VMAX) - 5 m/s`; from Coast on
   also `v_l <= max(v, 0) + 5 m/s`;
+- VMAX, the fastest fall: from Coast on the drag-free speed the saved state's
+  energy gives at the ground, `sqrt(v^2 + 2g (max(h, 0) + 30 m))`, so a
+  nose-down fall after a failed drogue is never refused for its speed;
+  before Coast (thrust possibly left) 420 m/s, the drag-free fall from 9 km,
+  above any apogee this airframe reaches;
 - in the air (Launch to Reefing), the accelerometer is required (at least 10
   samples in the window) and the vehicle must not sit still: every magnitude
   within 0.1 g of 1 g with each axis within 0.1 g (max - min) is still, and

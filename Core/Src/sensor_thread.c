@@ -1113,6 +1113,10 @@ void sensor_thread_entry(ULONG _)
     }
     conf = load(&g_conf, Acq);
     board_watchdog_progress(BOARD_WATCHDOG_ACQUISITION);
+    /* A resume still being checked times out here too: in ascent with the
+     * IMU, barometer and GPS all silent the evaluator never runs, and the
+     * check would otherwise stay pending instead of reporting NO_BARO. */
+    (void)fc_watchdog_resume_poll(now_ms());
     if (conf & option(Eval_Abort_Flag)) board_watchdog_progress(BOARD_WATCHDOG_SAFETY);
 
     if (conf & option(Using_Ascent_KF))
