@@ -33,7 +33,10 @@ class WatchdogRecoveryTests(unittest.TestCase):
 #define Time_Users 6
 #define Global_States 16
 #define Armed 2
+#define Launch 3
+#define Coast 5
 #define Descent 7
+#define Landed 9
 #define Reefing 8
 #define Recovery 10
 #define Launch_Requested 1U
@@ -86,6 +89,14 @@ static void __NOP(void) {if (!frozen) rtc.SSR--; rtc.ICSR |= RTC_ICSR_INITF;}
 static void __DMB(void) {}
 static void __DSB(void) {}
 static bool fc_recovery_inhibits_pyro(void){return false;}
+/* The owner's admission: a station Launch (or its resume), never an operator
+ * Kalman start (HITL) or another internal launch. */
+static bool admitted, eval_stopped;
+static bool fc_recovery_flight_is_admitted(void){return admitted;}
+static void fc_recovery_request_eval_stop(void){eval_stopped=true;admitted=false;}
+#define STATE_HISTORY_MASK (STATE_HISTORY-1)
+typedef struct {float alt, vel;} kf_svec;
+static kf_svec sv[STATE_HISTORY];
 static jmp_buf crash_point;
 static unsigned failpoint;
 static bool inject_stop_after_crc,corrupt_stop_store;
@@ -121,6 +132,7 @@ static void reset_runtime(void) {
  memset(states,0,sizeof(states));memset(covariance,0,sizeof(covariance));
  memset(baro,0,sizeof(baro));memset(local_time,0,sizeof(local_time));
  image_id=actions=next_slot=sequence=action_slot=action_sequence=0;
+ admitted=true;eval_stopped=false;memset(sv,0,sizeof sv);
  clock_ready=false;g_fc_watchdog_resumed=g_fc_watchdog_resume_rejected=0;
 }
 static void cold_boot(void) {
@@ -245,13 +257,63 @@ int main(void) {
  reset_runtime();fc_watchdog_recovery_boot(1);
  assert(!fc_watchdog_can_actuate_manual()&&!fc_watchdog_record_deployment(false,false));
  assert(fc_watchdog_record_deployment(false,true));
+ /* An operator Kalman start (HITL eval at a simulated Coast, 2 km) is not an
+  * admitted flight: it writes no checkpoint in any build, so an IWDG reset
+  * right after it resumes nothing and nothing fires on the bench. */
+ cold_boot();admitted=false;
+ g_conf=Launch_Requested|Using_Ascent_KF;sm.flight=Coast;sm.idx=5;sv[4].alt=2000.0f;sv[4].vel=60.0f;
+ now=1000;{unsigned n=g_fc_watchdog_checkpoints;fc_watchdog_checkpoint();assert(g_fc_watchdog_checkpoints==n);}
+ rtc.SSR-=16000;reset_runtime();fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
+ assert(!g_fc_watchdog_resumed&&!fc_watchdog_can_actuate());
+ /* A resume is checked against the live barometer before anything acts:
+  * no checkpoint while it is pending; a bench reading (the restored 2 km
+  * Coast state against a still FC) is a rejected resume and stops the
+  * evaluation; a matching window lets the flight go on. */
+ for(unsigned matching=0;matching<2;matching++){
+  cold_boot();sv[4].alt=2000.0f;sv[4].vel=60.0f;flight(Coast);
+  /* sv[] is restored with the kalman region in the firmware. */
+  rtc.SSR-=500;reset_runtime();sv[4].alt=2000.0f;sv[4].vel=60.0f;
+  now=100;fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
+  assert(g_fc_watchdog_resumed&&fc_watchdog_resume_unverified());
+  assert(g_fc_watchdog_resume_check==RESUME_CHECK_PENDING);
+  {unsigned n=g_fc_watchdog_checkpoints;fc_watchdog_checkpoint();assert(g_fc_watchdog_checkpoints==n);}
+  assert(fc_watchdog_resume_poll(150));
+  for(unsigned i=0;i<25;i++){
+   const float t=1.0f+0.04f*(float)i;   /* s since the checkpoint: gap 0.5 + 0.5 */
+   const float h=matching?2000.0f+60.0f*t-4.903f*t*t:0.0f;
+   const float a[3]={0.0f,matching?0.3f*(float)i:0.0f,matching?2.0f:9.81f};
+   fc_watchdog_resume_baro(600U+40U*i,h,a);
+  }
+  assert(!fc_watchdog_resume_unverified()&&!fc_watchdog_resume_poll(2000));
+  if(matching){
+   assert(g_fc_watchdog_resume_check==RESUME_CHECK_MATCH&&!g_fc_watchdog_resume_rejected);
+   assert(fc_watchdog_can_actuate()&&!eval_stopped);
+   unsigned n=g_fc_watchdog_checkpoints;fc_watchdog_checkpoint();assert(g_fc_watchdog_checkpoints==n+1U);
+  }else{
+   assert(g_fc_watchdog_resume_check==RESUME_CHECK_LOW);
+   assert(g_fc_watchdog_resume_rejected&&!fc_watchdog_can_actuate()&&eval_stopped);
+   assert(fc_watchdog_can_actuate_manual());
+   unsigned n=g_fc_watchdog_checkpoints;fc_watchdog_checkpoint();assert(g_fc_watchdog_checkpoints==n);
+  }
+ }
+ /* No window within the timeout is a rejected resume too. */
+ cold_boot();flight(Coast);
+ rtc.SSR-=500;reset_runtime();now=100;fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
+ assert(fc_watchdog_resume_poll(200)&&fc_watchdog_resume_poll(3199)&&!fc_watchdog_resume_poll(3200));
+ assert(g_fc_watchdog_resume_check==RESUME_CHECK_TIMEOUT&&g_fc_watchdog_resume_rejected&&eval_stopped);
 }
 '''
         import re
         main = re.sub(r'(fc_watchdog_recovery_boot\([^;]+;)', r'\1assert(admission_seeds == (g_fc_watchdog_resumed ? 1U : 0U));', main)
+        check = (ROOT/'Core/Src/resume_check.c').read_text()
+        check = '\n'.join(line for line in check.splitlines() if not line.startswith('#include'))
+        stub = stub + '#include <math.h>\n#include "resume_check.h"\n' + check
+        source = source.replace('bool fc_watchdog_resume_unverified(void)', 'static bool fc_watchdog_resume_unverified(void)')
+        source = source.replace('void fc_watchdog_resume_baro(uint32_t', 'static void fc_watchdog_resume_baro(uint32_t')
+        source = source.replace('bool fc_watchdog_resume_poll(uint32_t', 'static bool fc_watchdog_resume_poll(uint32_t')
         with tempfile.TemporaryDirectory() as directory:
             exe = str(Path(directory)/'recovery')
-            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-x','c','-','-o',exe],input=stub+source+main,text=True,check=True)
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(ROOT/'Core/Inc'),'-x','c','-','-o',exe,'-lm'],input=stub+source+main,text=True,check=True)
             subprocess.run([exe],check=True,timeout=10)
 
     def test_boot_and_resume_do_not_replay_startup_or_ignition(self):
@@ -286,6 +348,11 @@ int main(void) {
 typedef uint32_t fu32;
 typedef enum {Armed,Launch,Ascent,Coast,Apogee,Descent,Reefing,Landed,Recovery} state;
 static unsigned g_fc_watchdog_resumed=1,decisions,published,checkpoints,progress;
+/* The resume's live-sensor check (fc_watchdog_recovery.c): pending for
+ * `pending` more polls; a rejected resume stays held. */
+static unsigned g_fc_watchdog_resume_rejected,pending,polls;
+static uint32_t now_ms(void) {return 0;}
+static bool fc_watchdog_resume_poll(uint32_t t) {(void)t;polls++;if(!pending)return false;pending--;return true;}
 static state current(void) {return Armed;}
 #define DECISION(name) static void name(fu32 c) {(void)c;decisions++;}
 DECISION(detect_boost) DECISION(detect_ascent) DECISION(detect_coast)
@@ -309,10 +376,17 @@ int main(void) {
   evaluate_rocket_state(0,0.04f);
   assert(decisions==0 && published==i+1 && progress==i+1);
  }
+ /* Until the resume matched the live barometer the FSM stays held. */
+ pending=3;
+ for(unsigned i=0;i<3;i++){evaluate_rocket_state(0,0.04f);assert(decisions==0);}
  evaluate_rocket_state(0,0.04f);
- assert(decisions==1 && published==9 && checkpoints==9);
+ assert(decisions==1 && published==12 && checkpoints==12);
  g_fc_watchdog_resumed=0;evaluate_rocket_state(0,0.04f);
  assert(decisions==2); /* a normal startup has no recovery gate */
+ /* A rejected resume never reaches the FSM again. */
+ g_fc_watchdog_resumed=1;g_fc_watchdog_resume_rejected=1;
+ for(unsigned i=0;i<20;i++)evaluate_rocket_state(0,0.04f);
+ assert(decisions==2);
 }
 '''
         with tempfile.TemporaryDirectory() as directory:

@@ -99,6 +99,21 @@ static struct { float sum, last_a; uint16_t n; uint32_t last_ms; bool have; } de
 /* The last fix the climb's GPS altitude update and IMU-silent steps used. */
 static struct { uint32_t alt_ms, step_ms, desc_ms; bool alt_seen, step_seen, desc_seen; } gps_use;
 
+/* A fresh barometer sample, with the latest accelerometer one, for the
+ * resume's live-sensor check (resume_check.h); nothing once it decided. */
+static inline void resume_note(uint32_t t)
+{
+#if BOARD_WATCHDOG_ENABLE
+  if (!fc_watchdog_resume_unverified()) return;
+  fc_lock(&meas_locks[IMU]);
+  const float a[3] = { meas.accl.x, meas.accl.y, meas.accl.z };
+  fc_unlock(&meas_locks[IMU]);
+  fc_watchdog_resume_baro(t, meas.baro.alt, a);
+#else
+  (void)t;
+#endif
+}
+
 static inline bool ekf_velocity_trusted(void) { return plaus_imu_ok(&plaus); }
 static inline bool barometer_trusted(void) { return plaus_baro_ok(&plaus); }
 /* IMU and barometer both silent, the climb stepping on GPS fixes
@@ -767,9 +782,12 @@ void evaluate_rocket_state(fu32 conf, float dt)
 #if BOARD_WATCHDOG_ENABLE
   static uint8_t resume_history;
   /* Fill the complete history with fresh sensor cycles before the FSM can
-   * act on comparisons or successive-sample confidence after an outage. */
-  if (g_fc_watchdog_resumed && resume_history < STATE_HISTORY) {
-    ++resume_history;
+   * act on comparisons or successive-sample confidence after an outage, and
+   * hold it until the resume matched the live barometer (resume_check.h). */
+  if (g_fc_watchdog_resumed &&
+      (resume_history < STATE_HISTORY || fc_watchdog_resume_poll(now_ms()) ||
+       g_fc_watchdog_resume_rejected)) {
+    if (resume_history < STATE_HISTORY) ++resume_history;
     goto publish;
   }
 #endif
@@ -857,6 +875,7 @@ void estimator_ascent_update(bool fresh)
   {
     usable = plaus_baro(&plaus, t, meas.baro.alt);
     last_baro_ms = t;
+    resume_note(t);
   }
   else plaus_baro_missing(&plaus);
   if (usable && plaus_baro_suspect(&plaus))
@@ -928,6 +947,7 @@ static void estimator_ascent_baro_only(float *dt, bool fresh)
     usable = plaus_baro(&plaus, t, meas.baro.alt) &&
              !(plaus_baro_repeat(&plaus) && fabsf(svec(1).vel) >= PLAUS_BARO_REPEAT_MPS);
     last_baro_ms = t;
+    resume_note(t);
   }
   else plaus_baro_missing(&plaus);
   kf_svec next = svec(1);
@@ -1026,7 +1046,7 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
    * included, as it always did: the low-order descent filter absorbs single
    * steps, and the drogue timing depends on it. A GPS-only step brings no
    * barometer sample. */
-  if (in == EST_BARO) { (void)plaus_baro(&plaus, t, meas.baro.alt); last_baro_ms = t; }
+  if (in == EST_BARO) { (void)plaus_baro(&plaus, t, meas.baro.alt); last_baro_ms = t; resume_note(t); }
   else if (in == EST_SILENT) plaus_baro_missing(&plaus);
   note_chutes(t);
   /* Watched on every step, so a fix held since long ago is never new. */
@@ -1089,6 +1109,8 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
 static void backup_deployments(void)
 {
   const state s = current();
+  /* Not before a resume matched the live sensors (resume_check.h). */
+  if (fc_watchdog_resume_unverified()) return;
   if (s < Launch || s > Apogee || !backup_armed ||
       (load(&g_conf, Acq) & option(Parachute_Deployed))) return;
   const uint32_t t = now_ms();

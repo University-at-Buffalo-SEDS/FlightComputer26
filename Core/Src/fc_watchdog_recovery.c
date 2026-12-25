@@ -5,6 +5,7 @@
 #include "fc_watchdog_recovery.h"
 #include "fc_recovery_owner.h"
 #include "ground_test.h"
+#include "resume_check.h"
 #include <string.h>
 #if BOARD_WATCHDOG_ENABLE
 #define RECORD_SEAL 0x46575231U
@@ -41,6 +42,12 @@ volatile uint32_t g_fc_watchdog_resumed;
 volatile uint32_t g_fc_watchdog_resume_rejected;
 volatile uint32_t g_fc_watchdog_checkpoints;
 volatile uint32_t g_fc_watchdog_resume_gap_ms;
+/* The resume's live-sensor check (resume_check.h): RESUME_CHECK_PENDING until
+ * the first second of fresh barometer data decides, then MATCH or why not. */
+volatile uint32_t g_fc_watchdog_resume_check;
+static resume_check resume;
+_Static_assert(RESUME_ARMED == Armed && RESUME_LAUNCH == Launch && RESUME_COAST == Coast &&
+               RESUME_REEFING == Reefing && RESUME_LANDED == Landed, "resume_check.h states");
 _Static_assert(offsetof(__typeof__(retained), stop_seal) % sizeof(uint32_t) == 0U, "Atomic aligned Stop seal");
 static uint32_t image_id, actions, next_slot, sequence, action_slot, action_sequence;
 static bool clock_ready;
@@ -219,6 +226,7 @@ bool fc_watchdog_begin_new_flight(void)
     save_actions();
     g_fc_watchdog_resumed = 0U;
     g_fc_watchdog_resume_rejected = 0U;
+    resume.state = RESUME_CHECK_NONE;
     __DMB();
     retained.stop_seal = 0U; /* LAST: never clear at Stop or Startup success. */
     __DMB();
@@ -242,8 +250,45 @@ bool fc_watchdog_record_deployment(bool reef, bool manual)
     save_actions(); /* caller holds IRQ mask; commit precedes GPIO assertion */
     return true;
 }
+/* The restored newest filter state (the slot before sm.idx: each cycle
+ * advances sm.idx before its checkpoint) and the state the journal left. */
+static void resume_check_arm(uint32_t gap)
+{
+    const kf_svec *newest = &sv[(sm.idx - 1U) & STATE_HISTORY_MASK];
+    const resume_saved saved = { newest->alt, newest->vel, (uint8_t)current(), gap, now_ms() };
+    resume_check_begin(&resume, &saved);
+    g_fc_watchdog_resume_check = RESUME_CHECK_PENDING;
+}
+/* A mismatch is a rejected resume, as if the boot had refused it: no
+ * automatic actuation or checkpoint from here on, and the resumed evaluation
+ * stops (the RUD detector's path). The operator's Deploy/Expand still work. */
+static void resume_decided(uint8_t verdict)
+{
+    if (verdict == RESUME_CHECK_PENDING) return;
+    g_fc_watchdog_resume_check = verdict;
+    if (verdict == RESUME_CHECK_MATCH) return;
+    g_fc_watchdog_resume_rejected = 1U;
+    fc_recovery_request_eval_stop();
+}
+/* Until the check matches, the resumed evaluator holds its state machine and
+ * the drogue timer (estimator_thread.c) and no checkpoint is written.
+ * Acquisition feeds the barometer and evaluation polls the timeout; should
+ * both decide at once, a rejection still stands (it is never cleared). */
+bool fc_watchdog_resume_unverified(void) { return resume_check_pending(&resume); }
+void fc_watchdog_resume_baro(uint32_t t_ms, float alt, const float accel[3])
+{
+    if (resume_check_pending(&resume)) resume_decided(resume_check_baro(&resume, t_ms, alt, accel));
+}
+bool fc_watchdog_resume_poll(uint32_t t_ms)
+{
+    if (!resume_check_pending(&resume)) return false;
+    resume_decided(resume_check_poll(&resume, t_ms));
+    return resume_check_pending(&resume);
+}
 void fc_watchdog_recovery_boot(uint32_t flags)
 {
+    resume.state = RESUME_CHECK_NONE;
+    g_fc_watchdog_resume_check = RESUME_CHECK_NONE;
     image_id = checksum(~0U, g_pfnVectors, (uint32_t)((uintptr_t)__data_source_end - (uintptr_t)g_pfnVectors));
     clock_ready = resume_clock_init();
     const uint32_t size = payload_transfer(NULL, false);
@@ -291,6 +336,7 @@ void fc_watchdog_recovery_boot(uint32_t flags)
     sequence = r->sequence; next_slot = chosen ^ 1U;
     g_fc_watchdog_resume_gap_ms = gap;
     g_fc_watchdog_resumed = 1U;
+    resume_check_arm(gap);
     /* Only the validated active-flight restore above can seed this proof.
      * An explicit hold (Stop, commissioning, monitor, reset) can still
      * refuse it; persistent-store readiness does not. */
@@ -302,6 +348,10 @@ reject:
 void fc_watchdog_checkpoint(void)
 {
     if (!clock_ready || !fc_watchdog_can_actuate() || fc_recovery_inhibits_pyro() || !(g_conf & option(Launch_Requested))) return;
+    /* Only a flight the station's Launch admitted (or its verified resume)
+     * is ever resumed: never an operator Kalman start (HITL) or another
+     * internal Launch, in any build, and not a resume still being checked. */
+    if (!fc_recovery_flight_is_admitted() || resume_check_pending(&resume)) return;
     /* A ground-test flight is never resumed: without a checkpoint a reset
      * boots rejected, on real sensors, with the mode Off. */
 #if FC_GROUND_TEST

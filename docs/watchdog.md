@@ -23,6 +23,12 @@ configuration, launch pressure/altitude baseline, GPS rail origin, and timers.
 It does not retain RTOS objects, locks, pending commands, pointers to transient
 buffers, or sensor DMA state. Matrix pointers are rebound to static arrays.
 
+Only an admitted flight writes checkpoints: one the station's Launch started,
+or the verified resume of one (`fc_recovery_flight_is_admitted()`). An
+operator Kalman start (the bench's HITL evaluation) or any other internal
+Launch writes none, in every build, so a watchdog reset during or after one
+resumes nothing and nothing fires on the bench.
+
 A watchdog reset resumes autonomously only when the retained record matches
 a CRC of this full firmware image, passes CRC/layout and semantic validation, and has a valid
 deployment journal and a reset gap of at most 60 seconds. RAM is in a NOLOAD
@@ -39,6 +45,40 @@ confidence clears, and the FSM waits for an entire fresh state history. GPS is
 marked unavailable until new reports arrive, so no stale IMU sample
 is integrated across the outage. LSI tolerance applies to gap timing. Network UTC
 is independent of this counter.
+
+A resume must also match the live sensors before it can act
+(`Core/Inc/resume_check.h`). Until it does, the FSM and the 30 s drogue timer
+are held and no checkpoint is written. The first 25 fresh barometer altitudes
+after the boot (about 1 s, at least 600 ms), with the newest accelerometer
+sample at each, are fitted with a quadratic. The live altitude `h_l` and
+velocity `v_l` at the window's middle, `T` seconds after the checkpoint, are
+compared with the restored newest altitude `h`, velocity `v` and phase, with
+`T+ = 1.1 T + 0.5 s`:
+
+- altitude: `h_l >= h + (the most it can fall in T+: gravity from min(v, 0),
+  never faster than 150 m/s) - 30 m`; from Coast on also
+  `h_l <= h + max(v, 0)^2 / 2g + 30 m` (no climb above the ballistic apogee);
+- velocity: `v_l >= max(min(v, 0) - g T+, -150 m/s) - 5 m/s`; from Coast on
+  also `v_l <= max(v, 0) + 5 m/s`;
+- in the air (Launch to Reefing), the accelerometer is required (at least 10
+  samples in the window) and the vehicle must not sit still: every magnitude
+  within 0.1 g of 1 g with each axis within 0.1 g (max - min) is still, and
+  before Apogee so is a mean magnitude within 0.25 g of 1 g (no canopy holds
+  it there). A still IMU is excused only by `|v_l| >= 15 m/s`. And
+  `|v_l| < 4 m/s` (only the apogee, in the air) needs a mean magnitude of at
+  most 0.5 g (free fall). Armed, Landed and Recovery may sit still.
+
+These pass a genuine reset at any phase with gaps up to 60 s, with the FC
+dark through the gap (`tests/test_resume_check.py`, a modelled flight). A
+still bench or pad at any live altitude offset, with barometer noise up to
+2 m, gusts up to 5 m (60 Pa) and drift, never passes; neither does a vehicle
+carried by hand with barometer noise up to 0.5 m. A resume under a main
+with a steady, swing-free canopy may be refused; nothing is left to fire
+then. No window within 3 s of the first evaluation pass, or any failed
+condition, rejects the resume as if the boot had refused it: no automatic
+deployment or checkpoint, the resumed evaluation stops, and the operator's
+Deploy and Expand still work. The restored phase and state are left as they
+were (`g_fc_watchdog_resume_check` reports why).
 
 Recovered flight bypasses preflight/postinit and ignition requests. Barometer
 initialization retains launch pressure. Deployment attempts are committed to a
