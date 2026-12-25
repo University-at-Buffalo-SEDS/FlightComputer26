@@ -23,7 +23,6 @@
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 #include "fcapi.h"
-#include "board_watchdog.h"
 #include <stdbool.h>
 /* USER CODE END Includes */
 
@@ -168,11 +167,13 @@ void NMI_Handler(void)
   /* A flash ECC double error in a persistent store read: the read counts the
    * quadword as damaged and the boot continues (the store repair drops it). */
   if (storage_ecc_fault()) return;
-  /* Any other NMI before the watchdog runs: nothing would ever end the blink
-   * loop below, so reset now. RCC->RSR keeps an earlier IWDG reset flag until
-   * board_watchdog_start() reads it, so a flight resume is not lost. After the
-   * watchdog starts, blink until it resets the board (an IWDG reset). */
-  if (g_watchdog_started == 0U) NVIC_SystemReset();
+  /* Any other NMI while the IWDG is not running (cold start before
+   * board_watchdog_start, or a --no-watchdog build): nothing would ever end
+   * the blink loop below, so reset now. RCC->RSR still holds the reset flags
+   * then. With the IWDG running (also after a failed configuration, or one
+   * kept from an earlier IWDG reset) blink until it resets the board: an IWDG
+   * reset, which the flight resume needs. */
+  if ((IWDG->SR & IWDG_SR_ONF) == 0U) NVIC_SystemReset();
   /* USER CODE END NonMaskableInt_IRQn 0 */
   /* USER CODE BEGIN NonMaskableInt_IRQn 1 */
    while (1)

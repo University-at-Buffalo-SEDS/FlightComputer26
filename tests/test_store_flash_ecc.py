@@ -44,6 +44,7 @@ HAL = r'''
 #define FLASH_BANK_2 2u
 #define FLASH_TYPEERASE_SECTORS 1u
 #define FLASH_TYPEPROGRAM_QUADWORD 2u
+#define FLASH_ECCR_ADDR_ECC 0xFFFFUL
 #define FLASH_ECCR_OBK_ECC (1UL << 20)
 #define FLASH_ECCR_DATA_ECC (1UL << 21)
 #define FLASH_ECCR_BK_ECC (1UL << 22)
@@ -53,6 +54,10 @@ HAL = r'''
 #define FLASH_ECCR_ECCC (1UL << 30)
 #define FLASH_ECCR_ECCD (1UL << 31)
 typedef struct { uint32_t TypeErase, Banks, Sector, NbSectors; } FLASH_EraseInitTypeDef;
+typedef struct { uint32_t SR; } IWDG_TypeDef;
+extern IWDG_TypeDef model_iwdg;
+#define IWDG (&model_iwdg)
+#define IWDG_SR_ONF (1UL << 8)
 int HAL_ICACHE_IsEnabled(void); int HAL_ICACHE_Disable(void); int HAL_ICACHE_Enable(void);
 int HAL_FLASH_Unlock(void); int HAL_FLASH_Lock(void);
 int HAL_FLASHEx_Erase(FLASH_EraseInitTypeDef *e, uint32_t *error);
@@ -76,20 +81,34 @@ MODEL = r'''
 #define STORE_SIZE 0x4000u
 static struct { uint32_t corr, detr; } regs;
 uint8_t model_cells[STORE_SIZE], model_kind[STORE_SIZE / 16u];
-int model_nmi_mode; /* 0 at the load, 1 at the next barrier or load, 2 three register reads or loads later, 3 never */
+int model_nmi_mode; /* 0 at the load, 1 at the next barrier or load, 2 three register reads or loads later, 3 never,
+                      4 eighty accesses later (after the reader stopped waiting) */
+int model_foreign;  /* 1: a code fetch in another flash word fails (ECCD) during a store read; 2: one is corrected (ECCC) */
+IWDG_TypeDef model_iwdg;
 unsigned model_nmis, model_irq_runs;
 jmp_buf model_end; /* longjmp value 3: blinks forever, 4: NVIC_SystemReset */
 static uint32_t buffered = UINT32_MAX, irq_off; static int pending, delay;
 void NMI_Handler(void);
 static void take_nmi(void) { pending = 0; ++model_nmis; NMI_Handler(); }
-static void raise_nmi(void) { if (model_nmi_mode == 0) take_nmi(); else if (model_nmi_mode != 3) { pending = 1; delay = 3; } }
-void model_reset(int mode) { regs.corr = regs.detr = 0; buffered = UINT32_MAX; pending = 0; model_nmi_mode = mode; model_nmis = 0; }
+static void raise_nmi(void) { if (model_nmi_mode == 0) take_nmi(); else if (model_nmi_mode != 3) { pending = 1; delay = model_nmi_mode == 4 ? 80 : 3; } }
+/* RM0481 / HAL_FLASHEx_GetEccInfo: area bits plus the 128-bit word index in its bank. */
+static uint32_t ecc_where(uint32_t a)
+{
+    return a >= FLASH_BASE + FLASH_BANK_SIZE ? FLASH_ECCR_BK_ECC | ((a - FLASH_BASE - FLASH_BANK_SIZE) >> 4) : (a - FLASH_BASE) >> 4;
+}
+#define CODE_WORD 0x08010000u /* a program word in bank 1 */
+static unsigned loads;
+void model_reset(int mode) { regs.corr = regs.detr = 0; buffered = UINT32_MAX; pending = 0; model_nmi_mode = mode; model_nmis = 0; loads = 0; }
 void __DSB(void) { if (pending && model_nmi_mode == 1) take_nmi(); }
-static void tick(void) { if (pending && model_nmi_mode == 2 && --delay == 0) take_nmi(); }
+static void tick(void) { if (pending && (model_nmi_mode == 2 || model_nmi_mode == 4) && --delay == 0) take_nmi(); }
 uint32_t model_read_ECCDETR(void) { tick(); return regs.detr; }
 uint32_t model_read_ECCCORR(void) { tick(); return regs.corr; }
-void model_write_ECCDETR(uint32_t v) { tick(); regs.detr &= ~(v & FLASH_ECCR_ECCD); }
-void model_write_ECCCORR(uint32_t v) { tick(); regs.corr = (regs.corr & ~(v & FLASH_ECCR_ECCC) & ~FLASH_ECCR_ECCIE) | (v & FLASH_ECCR_ECCIE); }
+void model_write_ECCDETR(uint32_t v) { tick(); regs.detr &= ~(v & FLASH_ECCR_ECCD); if (!(regs.detr & FLASH_ECCR_ECCD)) regs.detr = 0; }
+void model_write_ECCCORR(uint32_t v)
+{
+    tick(); regs.corr = (regs.corr & ~(v & FLASH_ECCR_ECCC) & ~FLASH_ECCR_ECCIE) | (v & FLASH_ECCR_ECCIE);
+    if (!(regs.corr & FLASH_ECCR_ECCC)) regs.corr &= FLASH_ECCR_ECCIE; /* address kept only with the flag */
+}
 /* RM0481 flash word: ECC checked per 16-byte word when it enters the read
  * buffer; a new error is recorded (and NMI raised) only while both flags are clear. */
 uint32_t model_load32(uint32_t a)
@@ -97,12 +116,18 @@ uint32_t model_load32(uint32_t a)
     assert(a >= STORE_BASE && a - STORE_BASE <= STORE_SIZE - 4u);
     if (pending) { if (model_nmi_mode == 1) take_nmi(); else tick(); } /* later instructions */
     const uint32_t q = (a - STORE_BASE) / 16u;
+    ++loads;
+    if (model_foreign == 1 && loads == 10 && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD)) {
+        regs.detr |= FLASH_ECCR_ECCD | ecc_where(CODE_WORD); raise_nmi();
+    }
+    if (model_foreign == 2 && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD))
+        regs.corr |= FLASH_ECCR_ECCC | ecc_where(CODE_WORD);
     if (q != buffered) {
         buffered = q;
         const uint8_t k = model_kind[q];
         if (k && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD)) {
-            if (k == 1) { regs.detr |= FLASH_ECCR_ECCD | FLASH_ECCR_BK_ECC; raise_nmi(); }
-            else regs.corr |= FLASH_ECCR_ECCC;
+            if (k == 1) { regs.detr |= FLASH_ECCR_ECCD | ecc_where(STORE_BASE + q * 16u); raise_nmi(); }
+            else regs.corr |= FLASH_ECCR_ECCC | ecc_where(STORE_BASE + q * 16u);
         }
     }
     uint32_t v; memcpy(&v, model_cells + (a - STORE_BASE), 4); return v;
@@ -120,7 +145,11 @@ int model_cmp(uint32_t a, const void *data, uint32_t n)
 uint32_t __get_PRIMASK(void) { return irq_off; }
 void __disable_irq(void) { irq_off = 1; }
 /* Any interrupt may fetch a program word the ECC corrects. */
-void __set_PRIMASK(uint32_t m) { irq_off = m; if (!m) { regs.corr |= FLASH_ECCR_ECCC; ++model_irq_runs; } }
+void __set_PRIMASK(uint32_t m)
+{
+    irq_off = m;
+    if (!m) { if (!(regs.corr & FLASH_ECCR_ECCC)) regs.corr |= FLASH_ECCR_ECCC | ecc_where(CODE_WORD); ++model_irq_runs; }
+}
 int HAL_ICACHE_IsEnabled(void) { return 1; }
 int HAL_ICACHE_Disable(void) { return HAL_OK; }
 int HAL_ICACHE_Enable(void) { return HAL_OK; }
@@ -157,7 +186,7 @@ STORE = r'''
 #include <string.h>
 #include "persistent_store.c"
 extern uint8_t model_cells[0x4000], model_kind[0x400];
-extern jmp_buf model_end; extern unsigned model_nmis, model_irq_runs; extern volatile uint32_t g_watchdog_started;
+extern jmp_buf model_end; extern unsigned model_nmis, model_irq_runs; extern int model_foreign;
 /* Weak stand-ins so the same harness also links against a driver without ECC reads. */
 __attribute__((weak)) volatile uint32_t g_store_ecc_faults;
 void model_reset(int mode); void NMI_Handler(void);
@@ -183,9 +212,9 @@ static void load(const char *image, const char *kinds)
 }
 int main(int argc, char **argv)
 {
-    assert(argc == 5);
+    assert(argc == 5 || argc == 6);
     const char *expect = argv[1]; const int mode = atoi(argv[4]);
-    load(argv[2], argv[3]); model_reset(mode);
+    load(argv[2], argv[3]); model_reset(mode); model_foreign = argc == 6 ? atoi(argv[5]) : 0;
     static uint8_t before[0x4000]; memcpy(before, model_cells, sizeof before);
     switch (setjmp(model_end)) {
     case 0: break;
@@ -218,22 +247,46 @@ int main(int argc, char **argv)
 # NMI handler on its own: store faults are taken only inside a store read.
 HANDLER = r'''
 #include <stdio.h>
-extern jmp_buf model_end;
-void model_reset(int mode); void model_write_ECCDETR(uint32_t v);
 int handler_main(void);
 int handler_main(void)
 {
     int r;
     model_reset(0);
-    /* An NMI that is not a store ECC fault, before the watchdog: reset, never blink forever. */
-    g_watchdog_started = 0U;
+    /* Not a store ECC fault, IWDG not running (cold start, before board_watchdog_start): reset. */
+    model_iwdg.SR = 0U; g_watchdog_started = 0U;
     if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 10; }
     if (r != 4) return 11;
-    /* The same after the watchdog started: blink until the IWDG resets (flight resume). */
-    g_watchdog_started = 1U;
+    /* IWDG running but its setup timed out (g_watchdog_started stays 0, RSR already read and
+     * cleared): blink until the IWDG resets, so the resume sees an IWDG reset. */
+    model_iwdg.SR = IWDG_SR_ONF; g_watchdog_started = 0U;
     if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 12; }
-    if (r != 3) return 13;
-    puts("NMI that is not a store ECC fault: reset before the watchdog, IWDG after PASS");
+    if (r != 3) { printf("watchdog setup timed out: an unrelated NMI reset the board (resume lost)\n"); return 13; }
+    model_iwdg.SR = IWDG_SR_ONF; g_watchdog_started = 1U;
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 14; }
+    if (r != 3) return 15;
+    puts("NMI that is not a store ECC fault: reset while the IWDG is off, IWDG reset while it runs PASS");
+#ifdef HANDLER_ADDR
+    /* During a store read, a double error in another flash word (a code fetch) is foreign. */
+    model_iwdg.SR = 0U;
+    store_read = 1U; store_addr = 0x0807C100u;
+    regs.detr = FLASH_ECCR_ECCD | ecc_where(CODE_WORD);
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 16; }
+    if (r != 4) { printf("foreign double error taken as store damage\n"); return 17; }
+    regs.detr = FLASH_ECCR_ECCD | ecc_where(0x0807C110u); /* another store word: foreign too */
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 18; }
+    if (r != 4) return 19;
+    regs.detr = FLASH_ECCR_ECCD | ecc_where(0x0807C100u);
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); if (regs.detr & FLASH_ECCR_ECCD) return 20; } else return 21;
+    puts("store read: only a double error at the word being read is store damage PASS");
+#endif
+#ifdef HANDLER_LATE
+    /* The NMI of a store double error the reader already counted (bounded wait ran out). */
+    store_read = 0U; store_late = 1U; regs.detr = 0U;
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); if (store_late) return 22; } else { printf("late NMI of a counted store error reset the board\n"); return 23; }
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 24; }
+    if (r != 4) return 25;
+    puts("late NMI of a counted store error recognised once PASS");
+#endif
     return 0;
 }
 int main(void) { return handler_main(); }
@@ -249,6 +302,10 @@ def driver_source():
                   'model_program(a + o, words)', text)
     text = re.sub(r'FLASH->(ECCDETR|ECCCORR) = ([^;]*);', r'model_write_\1(\2);', text)
     text = re.sub(r'FLASH->(ECCDETR|ECCCORR)', r'model_read_\1()', text)
+    if 'store_late' in text:
+        text = '#define HANDLER_LATE 1\n' + text
+    if 'store_addr' in text:
+        text = '#define HANDLER_ADDR 1\n' + text
     handler = (ROOT / 'Core/Src/stm32h5xx_it.c').read_text()
     nmi = function(handler, 'void NMI_Handler')
     if 'storage_ecc_fault' in nmi and 'bool storage_ecc_fault(void)' not in text:
@@ -302,7 +359,7 @@ class StoreFlashEccTests(unittest.TestCase):
         d = Path(self.tmp.name)
         (d / 'image.bin').write_bytes(image)
         (d / 'kinds.bin').write_bytes(kinds)
-        for nmi in (0, 1, 2, 3):
+        for nmi in (0, 1, 2, 3, 4):
             with self.subTest(case=name, nmi_timing=nmi):
                 result = subprocess.run([str(self.exe), expect, str(d / 'image.bin'), str(d / 'kinds.bin'), str(nmi)],
                                         capture_output=True, text=True, timeout=120)
@@ -326,6 +383,24 @@ class StoreFlashEccTests(unittest.TestCase):
     def test_committed_record_ecc_double_error_is_refused_without_hang(self):
         # Damage inside committed data with records after it is not an interrupted write.
         self.run_case('ECC double error in committed data', 'healthy', [(32, DOUBLE)], 'refuse')
+
+    def test_foreign_ecc_during_a_store_read(self):
+        image = bytearray(store_image('torn_append'))
+        image[96:112] = b'\xff' * 16
+        d = Path(self.tmp.name)
+        (d / 'healthy.bin').write_bytes(image)
+        (d / 'clean.bin').write_bytes(bytes(len(image) // 16))
+        # A code word fails during a store read: the foreign NMI path (reset, IWDG off), never store damage.
+        result = subprocess.run([str(self.exe), 'keep', str(d / 'healthy.bin'), str(d / 'clean.bin'), '0', '1'],
+                                capture_output=True, text=True, timeout=120)
+        print('foreign double error during a store read:', result.stdout.strip())
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        # Corrections of code words during store reads: erased store words stay erased.
+        result = subprocess.run([str(self.exe), 'keep', str(d / 'healthy.bin'), str(d / 'clean.bin'), '0', '2'],
+                                capture_output=True, text=True, timeout=120)
+        print('foreign corrections during store reads:', result.stdout.strip())
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('ecc_faults 0 ', result.stdout)
 
     def test_other_nmi_resets_before_the_watchdog(self):
         result = subprocess.run([str(self.handler)], capture_output=True, text=True, timeout=60)

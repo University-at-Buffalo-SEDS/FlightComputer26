@@ -123,40 +123,58 @@ cold start the IWDG is not running) nothing ended that: the FC was dead.
   another store word (so the word is not served from the flash read buffer),
   clears `ECCC`/`ECCD` (a new error is recorded only while both are clear),
   then reads the word. `NMI_Handler` first asks `storage_ecc_fault()`: a
-  double error during such a read (not in OTP, OBK, system or high-cycle data
-  flash) is cleared and the handler returns. The word then reads as zero, so
-  LaunchCore sees damage: a torn record or an uncommitted bank is repaired as
-  above, other damage is refused. The reader waits a bounded time for the NMI
-  and counts a double error the NMI did not take itself.
+  double error that the flash reports at the store word being read
+  (`FLASH_ECCDETR`: bank 2 user area, `ADDR_ECC` = that 128-bit word, as in
+  `HAL_FLASHEx_GetEccInfo`) is cleared and the handler returns. The word then
+  reads as zero, so LaunchCore sees damage: a torn record or an uncommitted
+  bank is repaired as above, other damage is refused. A double error at any
+  other address during the read (a code fetch) is not store damage: it takes
+  the normal NMI path below. The reader waits a bounded time for the NMI; a
+  store double error it did not see taken is counted by the reader, and if its
+  NMI still arrives later it is recognised once (`store_late`) instead of being
+  taken as foreign. Every H5 NMI source is a flag that stays set, so a foreign
+  NMI recognised that way by mistake comes again at once.
 - An erased-looking word that the ECC corrected (one programmed bit,
-  `FLASH_ECCCORR.ECCC`) cannot be programmed either; it also reads as zero, so
-  the repair removes it instead of the next write failing.
+  `FLASH_ECCCORR.ECCC` at that store word's address) cannot be programmed
+  either; it also reads as zero, so the repair removes it instead of the next
+  write failing. A correction at another address is ignored.
 - The write readback uses the same read, so a word that fails the ECC check
   after programming is a verify error, not an NMI.
 - The store (0x0807C000, 16 KiB) is non-cacheable (MPU region 3 in
   `MPU_Config`), so the ICACHE never serves a store word without the ECC check.
 - The bootloader never reads the store; it is built without this code
   (`BOARD_STORE_ECC_READS` is set for the application only) and is unchanged.
-- Any other NMI before the watchdog runs now resets the board
-  (`NVIC_SystemReset`) instead of blinking forever. `RCC->RSR` keeps an earlier
-  IWDG reset flag until `board_watchdog_start()` reads it, so a flight resume
-  after an in-flight watchdog reset still sees it. After the watchdog has
-  started an NMI still blinks until the IWDG resets the board, as before. In a
-  `--no-watchdog` build every such NMI resets.
+- Any other NMI while the IWDG is not running (`IWDG_SR.ONF` clear: a cold
+  start before `board_watchdog_start()`, or a `--no-watchdog` build) now resets
+  the board (`NVIC_SystemReset`) instead of blinking forever, since nothing
+  else would end it. While the IWDG runs (`ONF` set) it still blinks until the
+  IWDG resets the board, as before, so the reset is an IWDG reset and a flight
+  resume can follow. This uses the hardware state, not `g_watchdog_started`:
+  that stays 0 when the IWDG setup times out after `0xCCCC` already started
+  the IWDG and the reset flags were already read and cleared, and a software
+  reset then would lose the resume.
+- A software reset early in the boot of an image that LaunchCore has not yet
+  confirmed may count as a failed trial boot of that image.
 - Diagnostics: `g_store_ecc_faults` counts words read as damaged (every read
   of one counts), `g_store_ecc_detection` holds `FLASH_ECCDETR` of the last
-  double error (its `ADDR_ECC` field shows which flash word).
+  store double error, `g_store_ecc_foreign` counts double errors at another
+  address that the reader cleared after its wait.
 
 A store read is slower than before: each 16-byte word is an uncached flash
 read plus a second one and a few flash register accesses. The store is read at
-boot and when a store value is written (in flight only on a new FLIGHT_STATE
-from the station, in the network task); no sensor, estimator or control loop
-reads it.
+boot and when a store value is written; no sensor, estimator or control loop
+reads it. In flight a store write happens on a new FLIGHT_STATE from the
+station, in the Telemetry thread. That thread has the same priority (5) as the
+Sensor and Estimator threads and no time slice, so the whole write blocks them:
+about 1 ms longer than before for an ordinary write, and a write that compacts
+the journal can now take tens of milliseconds. This branch does not change when
+the FC writes the store in flight.
 
 `tests/test_store_flash_ecc.py` compiles this driver, the production
 `NMI_Handler` and the store boot over a model of the H5 flash ECC (flags that
 record only while clear, a one-word read buffer, an NMI taken at once, later
-or never, interrupts that set `ECCC`). It does not prove the real H5 timing,
+or never, interrupts that set `ECCC` for code words, code-word errors during a
+store read, an IWDG whose setup timed out). It does not prove the real H5 timing,
 register semantics or the MPU/ICACHE bypass; the bench checks below do.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
@@ -166,7 +184,10 @@ register semantics or the MPU/ICACHE bypass; the bench checks below do.
   cut power during it (or interrupt a quadword program with a reset from the
   debugger) until a boot shows `g_store_ecc_faults` above 0. The FC must
   finish booting, `controls_ready` must be 1 after the repair, and
-  `g_store_ecc_detection` must show `ECCD` with an `ADDR_ECC` inside the store.
+  `g_store_ecc_detection` must show `ECCD`, `BK_ECC` and an `ADDR_ECC` that
+  is the damaged store word's index in bank 2. The code relies on that address
+  format: if it were different, a store double error would take the foreign
+  NMI path (reset) and the FC would reset at every start.
 - [ ] Bench: with the debugger, read a store word twice in a row and check that
   a damaged word reads as zero both times (MPU non-cacheable store, ICACHE on).
 - [ ] Bench: measure the boot time from reset to the first CAN frame before
