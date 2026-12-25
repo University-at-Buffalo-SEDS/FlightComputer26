@@ -170,6 +170,20 @@ static void fc_watchdog_checkpoint(void) {}
 static void board_watchdog_progress(unsigned m) { (void)m; }
 static void propel_kalman_state(fu32 c) { (void)c; sm.idx = (sm.idx + 1) & STATE_HISTORY_MASK; }
 #define BOARD_WATCHDOG_SAFETY 0
+/* The resume's live-sensor check, end to end: the actual glue from
+ * fc_watchdog_recovery.c (arm, decide, baro, poll) and resume_check.c, and
+ * evaluate_rocket_state with its watchdog gate compiled in. The header's
+ * disabled-build stubs keep their names; the actual functions are renamed. */
+#undef g_fc_watchdog_resumed
+#undef g_fc_watchdog_resume_rejected
+static uint32_t g_fc_watchdog_resumed, g_fc_watchdog_resume_rejected, g_fc_watchdog_resume_check;
+static resume_check resume;
+static unsigned discards;
+static void fc_watchdog_discard_flight(void) { ++discards; }
+#define fc_watchdog_resume_unverified actual_resume_unverified
+#define fc_watchdog_resume_baro actual_resume_baro
+#define fc_watchdog_resume_poll actual_resume_poll
+/*ACTUAL_RESUME_GLUE*/
 /*ACTUAL_EVALUATE*/
 /* An IWDG reset: RAM owner/pulse state starts over; the retained checkpoint
  * (sm, sv, g_conf less the asserted/GPS bits) survives, as in
@@ -185,12 +199,23 @@ static bool watchdog_reset_and_resume(void) {
 /*ACTUAL_JOURNAL_REPLAY*/
   return fc_recovery_restore_admitted_flight();
 }
+/* The checked resume: as fc_watchdog_recovery_boot's success path. */
+static void watchdog_resume_checked(uint32_t gap_ms) {
+  g_fc_watchdog_resumed = 1U;
+  resume_check_arm(gap_ms);
+}
 int main(int argc, char **argv) {
   assert(argc == 2);
   /* journaled: the drogue fired and was journaled, then the FC reset before
    * the next checkpoint (the checkpoint still says Coast, not deployed). */
   const bool journaled = !strcmp(argv[1], "store_unready_journaled");
-  const bool unready = journaled || !strcmp(argv[1], "store_unready");
+  /* checked: the resume goes through the live-sensor check (fresh baro and
+   * the accelerometer's specific force, the barometer at 25 Hz);
+   * checked_bench: the FC sits still instead, its barometer flat at the
+   * altitude of the reset (so only the accelerometer can tell), 1 g. */
+  const bool bench = !strcmp(argv[1], "checked_bench");
+  const bool checked = bench || !strcmp(argv[1], "checked");
+  const bool unready = journaled || checked || !strcmp(argv[1], "store_unready");
   g_conf = USER_OPTIONS;
   assert(g_conf & option(Vigilant_Mode));
   store(&sm.flight, Armed, Rel);
@@ -199,7 +224,7 @@ int main(int argc, char **argv) {
   const float dt = 0.02f, g = 9.80665f;
   const float reset_t = journaled ? 23.0f : 18.0f, resume_t = journaled ? 26.0f : 25.0f;
   float alt = 0.0f, vel = 0.0f, apogee = 0.0f, landed_alt = NAN, touchdown_t = -1.0f;
-  float drogue_t = -1.0f, resume_vel = 0.0f;
+  float drogue_t = -1.0f, resume_vel = 0.0f, reset_alt = 0.0f;
   bool down = false, admitted = false;
   unsigned highs_at_resume = 0U;
   state reached = Armed;
@@ -223,18 +248,26 @@ int main(int argc, char **argv) {
         assert(co2_highs == 1U && journal == 1U && drogue_t < reset_t && vel < 0.0f);
         store(&sm.flight, Coast, Rel); g_conf &= ~option(Parachute_Deployed); /* older checkpoint */
       } else assert(current() == Coast && vel > 0.0f && !co2_highs); /* reset while still climbing */
-      down = true; store_ready = !unready;
+      down = true; store_ready = !unready; reset_alt = alt;
     }
     if (down) {
       if (t < resume_t) continue; /* FC is down: no samples, no pulses */
       down = false; resume_vel = vel;
       assert(current() == Coast && vel < 0.0f && alt < apogee); /* apogee passed while down */
       admitted = watchdog_reset_and_resume();
+      if (checked) watchdog_resume_checked((uint32_t)((resume_t - reset_t) * 1000.0f));
       if (journaled) assert(current() == Descent && (g_conf & option(Parachute_Deployed)));
       highs_at_resume = co2_highs;
     }
     for (unsigned i = 0; i < 20U; ++i) fc_runtime_tick();
     sv[sm.idx].alt = alt; sv[sm.idx].vel = vel; meas.baro.alt = alt;
+    if (checked && actual_resume_unverified() && !(step & 1U)) {
+      /* Specific force: thrust, or a chute's drag holding the descent rate,
+       * else free fall (no drag in this model). */
+      const bool held = (g_conf & option(Parachute_Deployed)) && vel <= -25.0f;
+      const float f[3] = { 0.0f, 0.0f, bench ? g : (t < 3.5f ? 50.0f + g : held ? g : 0.0f) };
+      actual_resume_baro(sim_ms, bench ? reset_alt : alt, f);
+    }
     if (skip_ms) { skip_ms = skip_ms > 20U ? skip_ms - 20U : 0U; continue; }
     const unsigned before = co2_highs;
     evaluate_rocket_state(g_conf, dt);
@@ -242,9 +275,18 @@ int main(int argc, char **argv) {
     if (current() >= Landed && reached < Landed) landed_alt = alt;
     if (current() > reached) reached = current();
   }
-  printf("%s: admitted=%u apogee=%.0f resume_vel=%.1f reached=%u drogue_highs=%u@%.2fs main_highs=%u landed@%.1f store_ready=%u\n",
+  printf("%s: admitted=%u apogee=%.0f resume_vel=%.1f reached=%u drogue_highs=%u@%.2fs main_highs=%u landed@%.1f store_ready=%u check=%u\n",
          argv[1], admitted, apogee, resume_vel, (unsigned)reached, co2_highs, drogue_t, reef_highs, landed_alt,
-         store_ready); fflush(stdout);
+         store_ready, (unsigned)g_fc_watchdog_resume_check); fflush(stdout);
+  if (bench) {
+    /* Refused: the evaluation stopped, nothing fired after the resume. */
+    assert(g_fc_watchdog_resume_rejected && g_fc_watchdog_resume_check == RESUME_CHECK_IMU_REST);
+    assert(co2_highs == 0U && reef_highs == 0U && !fc_recovery_flight_is_admitted() && discards == 1U);
+    return 0;
+  }
+  /* The FSM waited for the check: a window of at least 600 ms after the resume. */
+  if (checked) assert(g_fc_watchdog_resume_check == RESUME_CHECK_MATCH && !g_fc_watchdog_resume_rejected &&
+                      drogue_t >= resume_t + 0.6f);
   assert(admitted && fc_recovery_flight_is_admitted());
   if (journaled) assert(co2_highs == 1U && highs_at_resume == 1U && drogue_t < reset_t); /* no second drogue */
   else assert(co2_highs == 1U && drogue_t >= resume_t); /* drogue exactly once, after the resume */
@@ -281,8 +323,17 @@ def build_fsm(out):
     b = recovery.index('    if ((actions & 2U) && current() < Reefing) sm.flight = Reefing;\n', a)
     replay = recovery[a:b + len('    if ((actions & 2U) && current() < Reefing) sm.flight = Reefing;\n')]
     assert replay.count('\n') <= 6, replay
-    src = stub + owner_pulse + '\n' + pyro + '\n' + fsm + \
-        FSM_MAIN.replace('/*ACTUAL_EVALUATE*/', v.extract(evaluation, 'void evaluate_rocket_state(')) \
+    glue = '\n'.join(v.extract(recovery, sig) for sig in (
+        'static void resume_check_arm(', 'static void resume_decided(',
+        'bool fc_watchdog_resume_unverified(', 'void fc_watchdog_resume_baro(', 'bool fc_watchdog_resume_poll('))
+    glue = 'static ' + glue.replace('\nbool fc_watchdog_resume_unverified', '\nstatic bool fc_watchdog_resume_unverified') \
+        .replace('\nvoid fc_watchdog_resume_baro', '\nstatic void fc_watchdog_resume_baro') \
+        .replace('\nbool fc_watchdog_resume_poll', '\nstatic bool fc_watchdog_resume_poll')
+    glue = glue.replace('static static', 'static')
+    evaluate = v.extract(evaluation, 'void evaluate_rocket_state(').replace('#if BOARD_WATCHDOG_ENABLE', '#if 1')
+    assert evaluate.count('#if 1') == 2
+    src = stub + '#include "resume_check.h"\n' + owner_pulse + '\n' + pyro + '\n' + fsm + \
+        FSM_MAIN.replace('/*ACTUAL_RESUME_GLUE*/', glue).replace('/*ACTUAL_EVALUATE*/', evaluate) \
         .replace('/*ACTUAL_JOURNAL_REPLAY*/', replay)
     (out / 'probe.c').write_text(src)
     return out / 'probe.c'
@@ -332,8 +383,9 @@ class ResumeWithoutStoreTests(unittest.TestCase):
             exe = out / 'probe'
             subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function',
                             '-Wno-unused-parameter', '-fsanitize=address,undefined', '-I', str(ROOT / 'Core/Inc'),
-                            str(build_fsm(out)), '-o', str(exe), '-lm'], check=True)
-            for case in ['store_ready', 'store_unready', 'store_unready_journaled']:
+                            str(build_fsm(out)), str(ROOT / 'Core/Src/resume_check.c'), '-o', str(exe), '-lm'],
+                           check=True)
+            for case in ['store_ready', 'store_unready', 'store_unready_journaled', 'checked', 'checked_bench']:
                 with self.subTest(case=case):
                     r = subprocess.run([str(exe), case], capture_output=True, text=True, timeout=60)
                     print(r.stdout.strip())
