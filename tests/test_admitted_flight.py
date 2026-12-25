@@ -23,7 +23,14 @@ def build(OUT):
  assert branch.count('decode_flight_message(fc_mask(Launch_Signal));')==1
  branch=branch.replace('decode_flight_message(fc_mask(Launch_Signal));','enter_launch(true);').replace('continue;', 'return;')
  body=body.replace('/*ACTUAL_SENSOR_RESTART_BRANCH*/',branch)
- source=stub.replace('/*ACTUAL_ENUM*/',enum)+owner_pulse+'\n'+actual_hooks+'\n'+extract(evaluation,'static void evaluation_control_barrier(')+'\n'+extract(evaluation,'static inline void enter_flight_mode(')+'\n'+body
+ # The actual checkpoint admission gate (fc_watchdog_recovery.c), the
+ # pending live-sensor check aside: the real Kalman start path must fail it.
+ watchdog=(BASE/'Core/Src/fc_watchdog_recovery.c').read_text()
+ gate_line=next(l for l in watchdog.splitlines() if 'fc_recovery_flight_is_admitted()' in l and l.strip().startswith('if ('))
+ gate=gate_line.strip()[len('if ('):-len(') return;')].replace('resume_check_pending(&resume)','false')
+ assert 'fc_recovery_flight_is_admitted()' in gate
+ gate_fn='static bool actual_checkpoint_gate(void){return !('+gate+');}\n'
+ source=stub.replace('/*ACTUAL_ENUM*/',enum)+owner_pulse+'\n'+gate_fn+actual_hooks+'\n'+extract(evaluation,'static void evaluation_control_barrier(')+'\n'+extract(evaluation,'static inline void enter_flight_mode(')+'\n'+body
  (OUT/'probe.c').write_text(source)
  return OUT/'probe.c'
 class AdmittedFlightTests(unittest.TestCase):

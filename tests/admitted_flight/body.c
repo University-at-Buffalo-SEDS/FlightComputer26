@@ -20,7 +20,8 @@ int main(int argc,char **argv){assert(argc==2);
   enter_launch(false);assert(estimator_thread.tx_thread_state==TX_RUNNING);
   assert(!fc_recovery_abort_latched()&&current()==Armed&&!(g_conf&option(Launch_Requested)));
   const bool entered=strcmp(argv[1],"accepted_before_eval")!=0;
-  if(entered){evaluator_entry();assert(ascent_initializations==1&&(g_conf&option(Launch_Requested))&&current()==Armed);}
+  if(entered){evaluator_entry();assert(ascent_initializations==1&&(g_conf&option(Launch_Requested))&&current()==Armed);
+   assert(actual_checkpoint_gate()); /* a station Launch checkpoints */}
   else assert(!ascent_initializations&&!(g_conf&option(Launch_Requested)));
   sensor_failure_handoff();
   printf("accepted=1 phase=%u aborted_flag=%u owner_abort=%u eval_state=%u init_count=%u epoch=%u\n",current(),!!(g_conf&option(In_Aborted_State)),fc_recovery_abort_latched(),estimator_thread.tx_thread_state,ascent_initializations,fc_recovery_epoch());fflush(stdout);
@@ -102,6 +103,8 @@ int main(int argc,char **argv){assert(argc==2);
    * admitting a station flight. */
   kalman_start();assert(strstr(last_message,"Kalman start: estimator started")&&estimator_thread.tx_thread_state==TX_RUNNING);
   assert(!fc_recovery_flight_is_admitted());evaluator_entry();assert(ascent_initializations==1&&(g_conf&option(Launch_Requested)));
+  /* A HITL Kalman start writes no watchdog checkpoint (fc_watchdog_recovery.c). */
+  assert(!actual_checkpoint_gate());
  }else if(!strcmp(argv[1],"kf_start_refused")){
   sm.flight=Startup;kalman_start();assert(strstr(last_message,"needs Postinit")&&estimator_thread.tx_thread_state==TX_SUSPENDED);
   sm.flight=Armed;fc_recovery_manual_stop();fc_recovery_control_service();

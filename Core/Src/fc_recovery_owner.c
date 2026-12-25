@@ -414,6 +414,11 @@ void fc_recovery_network_service(void)
     fc_recovery_control_wake();
 }
 
+/* internal (an operator Kalman start, a FAKESTATION or other internal
+ * Launch) may start the evaluation when nothing holds it, but never admits a
+ * flight: admitted_flight stays false, so Kalman stop can end it and the
+ * watchdog writes no checkpoint for it (fc_watchdog_checkpoint()). Only the
+ * station's Launch (internal false) admits. */
 bool fc_recovery_admit_new_flight(bool internal)
 {
     const uint32_t mask = __get_PRIMASK(); __disable_irq();
