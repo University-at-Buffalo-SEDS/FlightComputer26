@@ -126,6 +126,6 @@ uint8_t resume_check_poll(resume_check *c, uint32_t t_ms)
   if (c->state != RESUME_CHECK_PENDING) return RESUME_CHECK_PENDING;
   if (!c->polled) { c->polled = true; c->first_poll_ms = t_ms; }
   if ((uint32_t)(t_ms - c->first_poll_ms) < RESUME_CHECK_TIMEOUT_MS) return RESUME_CHECK_PENDING;
-  c->state = RESUME_CHECK_TIMEOUT;
+  c->state = c->fit.n ? RESUME_CHECK_TIMEOUT : RESUME_CHECK_NO_BARO;
   return c->state;
 }

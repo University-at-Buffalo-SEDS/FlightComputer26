@@ -261,13 +261,21 @@ static void resume_check_arm(uint32_t gap)
 }
 /* A mismatch is a rejected resume, as if the boot had refused it: no
  * automatic actuation or checkpoint from here on, and the resumed evaluation
- * stops (the RUD detector's path). The operator's Deploy/Expand still work. */
+ * stops (the RUD detector's path). The operator's Deploy/Expand still work.
+ * The checkpoints are discarded, so a second watchdog reset within the 60 s
+ * cannot resume the refused flight and check it again (no checkpoint is
+ * being written: none is while the check is pending).
+ * RESUME_CHECK_NO_BARO (no fresh barometer sample at all before the
+ * timeout) is refused the same way today, the backup drogue timer included;
+ * keeping only that timer when a fresh IMU shows flight is an open question
+ * (docs/watchdog.md) and would branch here. */
 static void resume_decided(uint8_t verdict)
 {
     if (verdict == RESUME_CHECK_PENDING) return;
     g_fc_watchdog_resume_check = verdict;
     if (verdict == RESUME_CHECK_MATCH) return;
     g_fc_watchdog_resume_rejected = 1U;
+    fc_watchdog_discard_flight();
     fc_recovery_request_eval_stop();
 }
 /* Until the check matches, the resumed evaluator holds its state machine and

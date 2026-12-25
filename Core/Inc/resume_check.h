@@ -53,8 +53,15 @@
  *      RESUME_CHECK_STEADY_MPS with no sway is refused: nothing is left to
  *      fire then, and the operator's Deploy still works.
  *
+ * At a real watchdog gap (the IWDG deadline is 16.4 s, so T is at least
+ * about 16 s) C1's floor and C2's lower bound allow a fall of thousands of
+ * metres and any descent rate up to VMAX: they mostly refuse a live state
+ * far above the saved one, or climbing after Coast. Telling a still bench
+ * or pad from a flight is C3's work, which does not weaken with the gap.
+ *
  * No fresh window within RESUME_CHECK_TIMEOUT_MS of the first check is a
- * mismatch too. The check is pure: no sensors, clocks or globals. */
+ * mismatch too: RESUME_CHECK_TIMEOUT with some barometer samples,
+ * RESUME_CHECK_NO_BARO with none at all. The check is pure: no sensors, clocks or globals. */
 
 #define RESUME_CHECK_N          25U      /* fresh barometer samples, ~1 s */
 #define RESUME_CHECK_SPAN_MS    600U     /* and at least this long a window */
@@ -81,7 +88,8 @@ enum { RESUME_ARMED = 2, RESUME_LAUNCH = 3, RESUME_COAST = 5, RESUME_APOGEE = 6,
 enum { RESUME_CHECK_NONE, RESUME_CHECK_PENDING, RESUME_CHECK_MATCH,
        RESUME_CHECK_LOW, RESUME_CHECK_HIGH, RESUME_CHECK_VLOW,
        RESUME_CHECK_VHIGH, RESUME_CHECK_REST, RESUME_CHECK_TIMEOUT,
-       RESUME_CHECK_FIT, RESUME_CHECK_IMU_REST, RESUME_CHECK_IMU_NONE };
+       RESUME_CHECK_FIT, RESUME_CHECK_IMU_REST, RESUME_CHECK_IMU_NONE,
+       RESUME_CHECK_NO_BARO };
 
 typedef struct {
   float h, v;          /* restored newest filter state (m, m/s) */

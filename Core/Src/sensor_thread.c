@@ -31,6 +31,7 @@
 TX_THREAD sensor_thread;
 
 measm meas = {0};
+volatile uint32_t g_accl_samples;
 volatile gps_nav g_gps_nav = {0};
 volatile uint32_t g_gps_fix_ms = 0U;
 volatile uint32_t g_gps_rx_ms = 0U;
@@ -866,6 +867,7 @@ static inline void for_ascent_predict(fu32 conf, fu8 *imu)
   fc_lock(&meas_locks[IMU]);
 
   meas.accl = accum_accl;
+  ++g_accl_samples;
   meas.gyro = accum_gyro;
 
   fc_concede(&meas_locks[IMU]);
@@ -917,6 +919,7 @@ static inline void descent_publish(fu32 conf)
   {
     fc_lock(&meas_locks[IMU]);
     meas.accl = accl;
+    ++g_accl_samples;
     fc_concede(&meas_locks[IMU]);
     stage |= Accl_Mask;
   }

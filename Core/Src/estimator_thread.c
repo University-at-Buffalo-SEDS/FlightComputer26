@@ -99,16 +99,22 @@ static struct { float sum, last_a; uint16_t n; uint32_t last_ms; bool have; } de
 /* The last fix the climb's GPS altitude update and IMU-silent steps used. */
 static struct { uint32_t alt_ms, step_ms, desc_ms; bool alt_seen, step_seen, desc_seen; } gps_use;
 
-/* A fresh barometer sample, with the latest accelerometer one, for the
- * resume's live-sensor check (resume_check.h); nothing once it decided. */
+/* A fresh barometer sample, with the accelerometer sample when a fresh one
+ * arrived since the last barometer sample (else none: a stopped IMU keeps
+ * its last value, which must not count as live), for the resume's
+ * live-sensor check (resume_check.h); nothing once it decided. */
 static inline void resume_note(uint32_t t)
 {
 #if BOARD_WATCHDOG_ENABLE
+  static uint32_t seen;
   if (!fc_watchdog_resume_unverified()) return;
   fc_lock(&meas_locks[IMU]);
+  const uint32_t n = g_accl_samples;
   const float a[3] = { meas.accl.x, meas.accl.y, meas.accl.z };
   fc_unlock(&meas_locks[IMU]);
-  fc_watchdog_resume_baro(t, meas.baro.alt, a);
+  const bool fresh = n != seen;
+  seen = n;
+  fc_watchdog_resume_baro(t, meas.baro.alt, fresh ? a : NULL);
 #else
   (void)t;
 #endif

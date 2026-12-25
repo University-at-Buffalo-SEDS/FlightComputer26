@@ -77,6 +77,9 @@ extern TX_EVENT_FLAGS_GROUP eval_stage;
 extern kf_svec sv[];
 extern sv_meta sm;
 extern measm meas;
+/* Counts each fresh, valid accelerometer sample written to meas.accl (under
+ * its lock): meas.accl keeps its last value when the IMU stops. */
+extern volatile uint32_t g_accl_samples;
 /* The last GPS fix taken (sensor thread): navigation fields and the local
  * time (now_ms) the receiver read it, from the packet stamp when network
  * time allows, else its arrival. */

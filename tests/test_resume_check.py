@@ -48,6 +48,57 @@ class ResumeCheckTests(unittest.TestCase):
     def test_no_window_is_a_mismatch(self):
         self.run_case('timeout')
 
+    def test_a_stopped_imu_is_not_live(self):
+        # The actual resume_note (estimator_thread.c) on a still bench: the
+        # restored Descent at 500 m, 25 m/s down, 17 s before (C1/C2 cannot
+        # refuse it); the IMU gave 3 samples after the boot and stopped,
+        # meas.accl keeping 0 g. Only fresh samples count, so the window has
+        # too few (IMU_NONE) and the resume is refused.
+        est = (ROOT / 'Core/Src/estimator_thread.c').read_text()
+        note = est[est.index('static inline void resume_note(uint32_t t)'):]
+        note = note[:note.index('\n}\n') + 3]
+        harness = r'''
+#include <stdbool.h>
+#include <stdint.h>
+#include <stdio.h>
+#include "resume_check.h"
+#define BOARD_WATCHDOG_ENABLE 1
+#define IMU 0
+typedef struct { float x, y, z; } f_xyz;
+static struct { f_xyz accl; struct { float alt; } baro; } meas;
+static volatile uint32_t g_accl_samples;
+static int meas_locks[1];
+static void fc_lock(int *l) { (void)l; }
+static void fc_unlock(int *l) { (void)l; }
+static resume_check check;
+static uint8_t verdict = RESUME_CHECK_PENDING;
+static bool fc_watchdog_resume_unverified(void) { return resume_check_pending(&check); }
+static void fc_watchdog_resume_baro(uint32_t t, float alt, const float a[3])
+{ uint8_t v = resume_check_baro(&check, t, alt, a); if (v != RESUME_CHECK_PENDING) verdict = v; }
+''' + note + r'''
+int main(void)
+{
+  const resume_saved saved = { 500.0f, -25.0f, 7, 17000, 100 };
+  resume_check_begin(&check, &saved);
+  for (uint32_t i = 0; i < 40 && resume_check_pending(&check); ++i) {
+    if (i < 3) ++g_accl_samples;      /* then the IMU stops; meas.accl stays 0 g */
+    meas.baro.alt = 0.0f;
+    resume_note(600U + 40U * i);
+  }
+  printf("verdict %u\n", verdict);
+  return verdict == RESUME_CHECK_IMU_NONE ? 0 : 1;
+}
+'''
+        with tempfile.TemporaryDirectory() as tmp:
+            c = Path(tmp) / 'note.c'
+            exe = Path(tmp) / 'note'
+            c.write_text(harness)
+            subprocess.run(['cc', '-std=gnu11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                            '-I', str(ROOT / 'Core/Inc'), str(c), str(ROOT / 'Core/Src/resume_check.c'),
+                            '-o', str(exe), '-lm'], check=True)
+            r = subprocess.run([str(exe)], capture_output=True, text=True, timeout=30)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_drogue_timer_waits_for_the_check(self):
         est = (ROOT / 'Core/Src/estimator_thread.c').read_text()
         backup = est[est.index('static void backup_deployments(void)'):]

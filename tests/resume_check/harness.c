@@ -323,9 +323,16 @@ static int timeout_case(void)
   resume_check_begin(&c, &saved);
   if (resume_check_poll(&c, 1000) != RESUME_CHECK_PENDING) return 1;
   if (resume_check_poll(&c, 3999) != RESUME_CHECK_PENDING) return 1;
-  if (resume_check_poll(&c, 4000) != RESUME_CHECK_TIMEOUT) return 1;
+  if (resume_check_poll(&c, 4000) != RESUME_CHECK_NO_BARO) return 1;
   if (resume_check_pending(&c)) return 1;
-  printf("timeout: refused after %u ms without a window\n", RESUME_CHECK_TIMEOUT_MS);
+  /* Some barometer samples, but no complete window. */
+  resume_check_begin(&c, &saved);
+  if (resume_check_poll(&c, 1000) != RESUME_CHECK_PENDING) return 1;
+  for (uint32_t i = 0; i < 5; ++i)
+    if (resume_check_baro(&c, 1100U + 40U * i, 1000.0f, NULL) != RESUME_CHECK_PENDING) return 1;
+  if (resume_check_poll(&c, 4000) != RESUME_CHECK_TIMEOUT) return 1;
+  printf("timeout: refused after %u ms without a window (NO_BARO with none, TIMEOUT with some)\n",
+         RESUME_CHECK_TIMEOUT_MS);
   return 0;
 }
 

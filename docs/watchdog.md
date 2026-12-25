@@ -49,8 +49,10 @@ is independent of this counter.
 A resume must also match the live sensors before it can act
 (`Core/Inc/resume_check.h`). Until it does, the FSM and the 30 s drogue timer
 are held and no checkpoint is written. The first 25 fresh barometer altitudes
-after the boot (about 1 s, at least 600 ms), with the newest accelerometer
-sample at each, are fitted with a quadratic. The live altitude `h_l` and
+after the boot (about 1 s, at least 600 ms), each with the accelerometer
+sample when a fresh one arrived since the previous barometer sample (a
+stopped IMU keeps its last value, which does not count), are fitted with a
+quadratic. The live altitude `h_l` and
 velocity `v_l` at the window's middle, `T` seconds after the checkpoint, are
 compared with the restored newest altitude `h`, velocity `v` and phase, with
 `T+ = 1.1 T + 0.5 s`:
@@ -68,6 +70,12 @@ compared with the restored newest altitude `h`, velocity `v` and phase, with
   `|v_l| < 4 m/s` (only the apogee, in the air) needs a mean magnitude of at
   most 0.5 g (free fall). Armed, Landed and Recovery may sit still.
 
+At a real watchdog gap (at least about 16 s, the IWDG deadline) the
+altitude floor and the velocity floor allow a fall of thousands of metres;
+they refuse mainly a live state far above the saved one or climbing after
+Coast. Telling a still bench or pad from a flight is the accelerometer
+condition's work, which does not weaken with the gap.
+
 These pass a genuine reset at any phase with gaps up to 60 s, with the FC
 dark through the gap (`tests/test_resume_check.py`, a modelled flight). A
 still bench or pad at any live altitude offset, with barometer noise up to
@@ -77,8 +85,18 @@ with a steady, swing-free canopy may be refused; nothing is left to fire
 then. No window within 3 s of the first evaluation pass, or any failed
 condition, rejects the resume as if the boot had refused it: no automatic
 deployment or checkpoint, the resumed evaluation stops, and the operator's
-Deploy and Expand still work. The restored phase and state are left as they
-were (`g_fc_watchdog_resume_check` reports why).
+Deploy and Expand still work. The checkpoints are discarded, so a second
+watchdog reset within the 60 s does not resume the refused flight. The
+restored phase and state are left as they were (`g_fc_watchdog_resume_check`
+reports why: `RESUME_CHECK_NO_BARO` when no fresh barometer sample arrived
+at all, `RESUME_CHECK_TIMEOUT` when some did).
+
+Open question: with a dead or stuck barometer after the reset the timeout
+refuses the resume, so no automatic deployment follows, not even the 30 s
+backup drogue timer. The alternative under discussion keeps only that timer,
+from the restored LaunchClock, when no fresh barometer sample arrives at all
+but a fresh IMU shows flight; it would branch on `RESUME_CHECK_NO_BARO` in
+`resume_decided()`.
 
 Recovered flight bypasses preflight/postinit and ignition requests. Barometer
 initialization retains launch pressure. Deployment attempts are committed to a

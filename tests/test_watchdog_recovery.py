@@ -294,13 +294,19 @@ int main(void) {
    assert(g_fc_watchdog_resume_rejected&&!fc_watchdog_can_actuate()&&eval_stopped);
    assert(fc_watchdog_can_actuate_manual());
    unsigned n=g_fc_watchdog_checkpoints;fc_watchdog_checkpoint();assert(g_fc_watchdog_checkpoints==n);
+   /* The refusal is final: a second watchdog reset within the 60 s finds
+    * no checkpoint and does not resume the flight to check it again. */
+   rtc.SSR-=500;reset_runtime();now=100;fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
+   assert(!g_fc_watchdog_resumed&&!fc_watchdog_resume_unverified()&&!fc_watchdog_can_actuate());
   }
  }
  /* No window within the timeout is a rejected resume too. */
  cold_boot();flight(Coast);
  rtc.SSR-=500;reset_runtime();now=100;fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
  assert(fc_watchdog_resume_poll(200)&&fc_watchdog_resume_poll(3199)&&!fc_watchdog_resume_poll(3200));
- assert(g_fc_watchdog_resume_check==RESUME_CHECK_TIMEOUT&&g_fc_watchdog_resume_rejected&&eval_stopped);
+ assert(g_fc_watchdog_resume_check==RESUME_CHECK_NO_BARO&&g_fc_watchdog_resume_rejected&&eval_stopped);
+ rtc.SSR-=500;reset_runtime();now=100;fc_watchdog_recovery_boot(RCC_RSR_IWDGRSTF);
+ assert(!g_fc_watchdog_resumed&&!fc_watchdog_can_actuate());
 }
 '''
         import re
