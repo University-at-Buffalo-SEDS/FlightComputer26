@@ -95,7 +95,7 @@ int main(void) {
 
     def test_runtime_mode_holds_sequence_and_actual_output_gate(self):
         owner=(ROOT/'Core/Src/fc_recovery_owner.c').read_text()
-        start=owner.index('static inline __attribute__((always_inline)) bool explicit_hold(void)')
+        start=owner.rindex('\n',0,owner.index('bool explicit_hold(void)'))+1
         end=owner.index('bool fc_recovery_requires_new_flight',start)
         gate=owner[start:end]
         harness='''#include <stdbool.h>

@@ -174,7 +174,16 @@ bool fc_recovery_restore_admitted_flight(void)
     const uint32_t mask = __get_PRIMASK(); __disable_irq();
 #if !FC_COMMISSIONING_MARKER_BLOCKS_RESUME
     /* The hold main.c restored from a marker moments ago (nothing else has
-     * run since) is dropped when that marker came from a damaged store. */
+     * run since) is dropped when that marker came from a damaged store.
+     * manual_stop, reset_inhibit and new_flight are cleared only together
+     * with that hold, and only when fc_recovery_restore_commissioning_hold()
+     * set them: it records commission_epoch = epoch with phase IDLE and
+     * stop_handled false. The only caller is fc_watchdog_recovery_boot(),
+     * once, before any task, right after main.c's restore, so the runtime
+     * setters (a manual Stop, a reset request, the commissioning prepare and
+     * retain, the control service) cannot have run yet. Even so, a Stop
+     * advances the epoch, a reset leaves phase IDLE and a handled Stop sets
+     * stop_handled, and each of those keeps the hold. */
     if (owner.commissioning_hold && owner.commission_epoch == owner.epoch &&
         !owner.stop_handled && owner.phase == RESET_IDLE &&
         !persistent_store_recovery_ready()) {
