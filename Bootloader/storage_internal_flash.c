@@ -81,9 +81,9 @@ bool storage_ecc_fault(void)
 }
 /* The NMI follows the load within a few cycles. Wait for it, bounded. A store
  * double error the NMI did not take in time is counted here, and its NMI, if
- * it comes before the next store read, is recognised (store_late). Any other
- * one is cleared so the flags can record the next error; its NMI takes the
- * foreign path. */
+ * it comes before this store word read ends, is recognised (store_late). Any
+ * other one is cleared so the flags can record the next error; its NMI takes
+ * the foreign path. */
 static void ecc_settle(void)
 {
     for (unsigned i = 0U; i < 64U && (FLASH->ECCDETR & FLASH_ECCR_ECCD) != 0U; ++i) __NOP();
@@ -117,6 +117,7 @@ static void store_quad(uint32_t a, uint32_t word[4])
     const bool damaged = store_ecc || (erased && corrected);
     store_read = 0U;
     __set_PRIMASK(masked);
+    store_late = 0U; /* any NMI of this read has been taken by now */
     if (damaged) { word[0] = word[1] = word[2] = word[3] = 0U; ++g_store_ecc_faults; }
 }
 static void store_copy(uint32_t a, void *data, uint32_t n)

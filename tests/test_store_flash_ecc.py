@@ -152,6 +152,7 @@ void __disable_irq(void) { irq_off = 1; }
 /* Any interrupt may fetch a program word the ECC corrects. */
 void __set_PRIMASK(uint32_t m)
 {
+    if (pending) take_nmi(); /* an NMI of the read is taken before the reader goes on */
     irq_off = m;
     if (!m) { if (!(regs.corr & FLASH_ECCR_ECCC)) regs.corr |= FLASH_ECCR_ECCC | ecc_where(CODE_WORD); ++model_irq_runs; }
 }
@@ -307,6 +308,19 @@ int handler_main(void)
         if (r != 4) return 28;
     }
     puts("a stale late flag expires at the next store read PASS");
+    /* The last store read before flight: its double error is counted, its NMI never comes.
+     * A later foreign NMI with ECCD clear must not be swallowed. */
+    {
+        uint32_t w[4];
+        model_reset(3); regs.detr = 0U; regs.corr = 0U;
+        model_kind[0x40u] = 1u;
+        store_quad(0x0807C400u, w);
+        model_kind[0x40u] = 0u;
+        if (w[0] | w[1] | w[2] | w[3]) return 29;
+        if ((r = setjmp(model_end)) == 0) { NMI_Handler(); printf("foreign NMI after the last store read swallowed\n"); return 30; }
+        if (r != 4) return 31;
+    }
+    puts("no late flag survives a store read PASS");
 #endif
     return 0;
 }

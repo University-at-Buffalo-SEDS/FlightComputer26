@@ -138,10 +138,12 @@ cold start the IWDG is not running) nothing ended that: the FC was dead.
   double error outside user flash, or one outside a store read, takes the
   normal NMI path below. The reader waits a bounded time for the NMI; a store
   double error it did not see taken is counted by the reader, and if its NMI
-  arrives before the next store read it is recognised once (`store_late`)
-  instead of being taken as foreign. The next store read clears that flag, so
-  a late NMI that never came cannot swallow a later foreign NMI (clock
-  security, SRAM ECC) in flight. Every H5 NMI source is a flag that stays set,
+  arrives before that word's read ends it is recognised once (`store_late`)
+  instead of being taken as foreign. The flag is cleared at the start and at
+  the end of every store word read (after interrupts are unmasked again, when
+  any NMI of that read has been taken), so it never outlives the read: a late
+  NMI that never came cannot swallow a later foreign NMI (clock security, SRAM
+  ECC) in flight. Every H5 NMI source is a flag that stays set,
   so a foreign NMI recognised by mistake comes again at once.
 - An erased-looking word that the ECC corrected (one programmed bit,
   `FLASH_ECCCORR.ECCC` at that store word's address) cannot be programmed
@@ -207,7 +209,9 @@ register semantics or the MPU/ICACHE bypass; the bench checks below do.
   (debugger: hold the config wait in `board_watchdog_start` past 100 ms, so
   `g_watchdog_config_error` is 1): `ONF` must be 1, and an NMI forced then
   (set `SCB->ICSR.NMIPENDSET`) must end in an IWDG reset (`RCC_RSR.IWDGRSTF`
-  on the next boot), not a software reset.
+  on the next boot), not a software reset. If `ONF` reads 1 at cold power-up,
+  check the option bytes (`IWDG_SW` = 0 selects the hardware watchdog): that is
+  a configuration finding.
 - [ ] Bench: with the debugger, read a store word twice in a row and check that
   a damaged word reads as zero both times (MPU non-cacheable store, ICACHE on).
 - [ ] Bench: measure the boot time from reset to the first CAN frame before
