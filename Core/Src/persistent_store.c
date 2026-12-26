@@ -219,4 +219,18 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
     return result(status);
 }
 
+launchcore_persist_status_t persistent_store_reserve(uint32_t min_free, bool *compacted, uint32_t *free_after)
+{
+    if (compacted != NULL) *compacted = false;
+    if (free_after != NULL) *free_after = 0U;
+    if (!persistent_store_enter()) return LAUNCHCORE_PERSIST_STORAGE_ERROR;
+    launchcore_persist_strict_info_t info;
+    launchcore_persist_status_t status = launchcore_persist_reserve_strict(min_free, compacted, &info);
+    launchcore_persist_space_t space;
+    if (free_after != NULL && launchcore_persist_space_strict(&space, &info) == LAUNCHCORE_PERSIST_OK)
+        *free_after = space.free;
+    /* Unlike result(): a reserve failure is reported by pad_compact.c only. */
+    if (!persistent_store_leave() && status == LAUNCHCORE_PERSIST_OK) status = LAUNCHCORE_PERSIST_STORAGE_ERROR;
+    return status;
+}
 bool persistent_store_completed_boundary_ready(void){return commissioning_complete==2U&&controls_ready&&!commissioning_hold&&!ownership_faulted;}

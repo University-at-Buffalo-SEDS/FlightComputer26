@@ -23,6 +23,8 @@ SIG(launchcore_persist_get_strict, launchcore_persist_status_t (*)(uint32_t,void
 SIG(launchcore_persist_set_strict, launchcore_persist_status_t (*)(uint32_t,const void *,size_t,launchcore_persist_strict_info_t *));
 SIG(launchcore_persist_delete_strict, launchcore_persist_status_t (*)(uint32_t,launchcore_persist_strict_info_t *));
 SIG(launchcore_persist_provision_virgin_strict, launchcore_persist_status_t (*)(uint32_t,const void *,size_t,launchcore_persist_strict_info_t *));
+SIG(launchcore_persist_reserve_strict, launchcore_persist_status_t (*)(uint32_t,bool *,launchcore_persist_strict_info_t *));
+SIG(launchcore_persist_space_strict, launchcore_persist_status_t (*)(launchcore_persist_space_t *,launchcore_persist_strict_info_t *));
 int main(void) {
  launchcore_persist_strict_info_t info={0}; launchcore_storage_layout_t layout={0};
  info.health=LAUNCHCORE_PERSIST_HEALTH_HEALTHY; info.record=LAUNCHCORE_PERSIST_RECORD_ABSENT;
@@ -31,6 +33,6 @@ int main(void) {
 }
 ]=] _launchcore_required_strict_api)
     if(NOT _launchcore_required_strict_api)
-        message(FATAL_ERROR "Selected LaunchCore lacks required strict probe/get/set/delete/virgin-provision APIs, record classification, or physical write granule. Use published ae6c7b281a79af5988c7dda25e958274aad1377d or a reviewed compatible source. Legacy/reader-only v1.0.0 is unsupported. Selected: ${source}")
+        message(FATAL_ERROR "Selected LaunchCore lacks required strict probe/get/set/delete/virgin-provision APIs, record classification, or physical write granule. Use published 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4 or a reviewed compatible source. Legacy/reader-only v1.0.0 is unsupported. Selected: ${source}")
     endif()
 endfunction()

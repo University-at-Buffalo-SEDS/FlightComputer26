@@ -201,6 +201,7 @@ if (ENABLE_TELEMETRY)
         ${CMAKE_SOURCE_DIR}/Core/Src/telemetry_rate.c
         ${CMAKE_SOURCE_DIR}/Core/Src/av_bay_underglow.c
         ${CMAKE_SOURCE_DIR}/Core/Src/flight_buzzer.c
+        ${CMAKE_SOURCE_DIR}/Core/Src/pad_compact.c
     )
 
     include(cmake/sedsnet_fetch.cmake)

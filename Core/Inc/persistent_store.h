@@ -14,6 +14,11 @@ UINT persistent_store_runtime_start(void);
 launchcore_persist_status_t persistent_store_init(void);
 launchcore_persist_status_t persistent_store_get(uint32_t key, void *value, size_t *value_size);
 launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value, size_t value_size);
+/* Pad compaction (pad_compact.c): compacts when fewer than min_free bytes are
+ * free (launchcore_persist_reserve_strict). Store readiness and commissioning
+ * state are not changed by its result; *free_after (optional) is the free
+ * room afterwards, 0 when unknown. */
+launchcore_persist_status_t persistent_store_reserve(uint32_t min_free, bool *compacted, uint32_t *free_after);
 bool persistent_store_recovery_ready(void);
 bool persistent_store_commission_pending(void);
 bool persistent_store_ownership_faulted(void);
