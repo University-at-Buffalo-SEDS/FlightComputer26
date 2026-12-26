@@ -41,6 +41,10 @@ static const fc_resume_region *const regions[] = {
 volatile uint32_t g_fc_watchdog_resumed;
 volatile uint32_t g_fc_watchdog_resume_rejected;
 volatile uint32_t g_fc_watchdog_checkpoints;
+/* The checkpoint payload's size at boot (0: the regions overrun
+ * PAYLOAD_CAPACITY and every resume would be refused); simulator probe
+ * watchdog_checkpoint_bytes. */
+volatile uint32_t g_fc_watchdog_payload_bytes;
 volatile uint32_t g_fc_watchdog_resume_gap_ms;
 /* The resume's live-sensor check (resume_check.h): RESUME_CHECK_PENDING until
  * the first second of fresh barometer data decides, then MATCH or why not. */
@@ -313,6 +317,7 @@ void fc_watchdog_recovery_boot(uint32_t flags)
     image_id = checksum(~0U, g_pfnVectors, (uint32_t)((uintptr_t)__data_source_end - (uintptr_t)g_pfnVectors));
     clock_ready = resume_clock_init();
     const uint32_t size = payload_transfer(NULL, false);
+    g_fc_watchdog_payload_bytes = size;
     const bool watchdog_reset = (flags & RCC_RSR_IWDGRSTF) && !(flags & RCC_RSR_BORRSTF);
     if (!watchdog_reset) {
         memset(&retained, 0, sizeof(retained));

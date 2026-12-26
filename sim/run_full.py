@@ -516,6 +516,11 @@ def configure_unacknowledged_can_layout(layout: dict) -> None:
             probe["minimum"] = 1
         if probe.get("name") == "queue_errors":
             probe["maximum"] = 0
+        if probe.get("name") == "cold_ref_writes":
+            # The priority-6 launch-record task gets no turn in this short,
+            # CAN-retry-bound window; the memory profile and the full
+            # simulation require its two simulator writes.
+            probe.pop("minimum", None)
 
 
 def _network_peer(repo_root: Path) -> tuple[str, Path]:

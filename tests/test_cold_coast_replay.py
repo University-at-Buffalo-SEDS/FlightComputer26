@@ -32,7 +32,8 @@ DRIVER = r'''/* A cold boot resumed rising (cold_ref.c enable: Coast, the histor
  * from the window fit, descent_initialize), then the real estimator's
  * descent passes on a coasting vehicle: barometer at 25 Hz, accelerometer
  * at 100 Hz reading the drag only (specific force). Prints the true apogee
- * time and the drogue's. Usage: cold_coast <v0 m/s> <h0 m> */
+ * time and the drogue's. Usage: cold_coast <v0 m/s> <h0 m> [burn s] [thrust m/s^2]
+ * (a cold boot during the burn: thrust for the first burn seconds) */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -112,6 +113,7 @@ int main(int argc, char **argv)
   if (argc < 3) return 2;
   const double k = 5.3 / (220.0 * 220.0); /* 0.54 g of drag at 220 m/s (IGT airframe) */
   double v = atof(argv[1]), h = atof(argv[2]);
+  const double burn = argc > 3 ? atof(argv[3]) : 0.0, thrust = argc > 4 ? atof(argv[4]) : 0.0;
   kfpool_buf = _sbrk(16 + KF_POOL_SIZE);
   host_now = 100000U;
   /* The estimator task's entry (enter_flight_mode: sensor_verdicts_reset)
@@ -132,7 +134,8 @@ int main(int argc, char **argv)
     ++host_now;
     const double dt = 0.001;
     const double drag = k * v * v;               /* opposes the motion */
-    const double a = -GRAVITY_SI - (v > 0 ? drag : -drag);
+    const double push = t_s() < burn ? thrust : 0.0;
+    const double a = push - GRAVITY_SI - (v > 0 ? drag : -drag);
     v += a * dt; h += v * dt;
     if (apogee_t < 0.0 && v <= 0.0) { apogee_t = t_s(); apogee_h = h; }
     if (drogue_t >= 0.0f && t_s() > drogue_t + 1.0) break;
@@ -141,7 +144,7 @@ int main(int argc, char **argv)
     if (host_now % 10U == 1U) {
       /* specific force along the body axis: the drag only (sign: opposing
        * the motion, the board's z up) */
-      meas.accl.x = 0.0f; meas.accl.y = 0.0f; meas.accl.z = (float)(v > 0 ? -drag : drag);
+      meas.accl.x = 0.0f; meas.accl.y = 0.0f; meas.accl.z = (float)(push - (v > 0 ? drag : -drag));
       done |= Accl_Mask;
     }
     if (host_now % 40U == 0U) {
@@ -176,6 +179,8 @@ GATE = '  return g_fc_cold_resumed && current() < Apogee;'
 # (v0 m/s, h0 m): enabled rising, from just after burnout to near apogee.
 CASES = [(60, 1500), (120, 1200), (160, 800), (200, 600), (250, 500), (30, 2000), (90, 300)]
 FAST = [(200, 600), (250, 500)]
+# (v0, h0, burn left s, thrust m/s^2): a cold boot during the burn.
+BURN = [(40, 35, 6, 40), (60, 100, 4, 45), (90, 300, 1, 30), (50, 60, 5, 35)]
 
 
 def m32_available():
@@ -208,8 +213,8 @@ def build(work, estimator):
     return exe
 
 
-def run(exe, v0, h0):
-    out = subprocess.run([str(exe), str(v0), str(h0)], capture_output=True, text=True, timeout=60).stdout
+def run(exe, v0, h0, *burn):
+    out = subprocess.run([str(exe), str(v0), str(h0), *map(str, burn)], capture_output=True, text=True, timeout=60).stdout
     m = re.search(r'apogee=([\d.]+)@(-?\d+) state=(-?[\d.]+) drogue=(-?[\d.]+)@(-?\d+) '
                   r'late=(-?[\d.]+) verr=([\d.]+) mean=([\d.]+)', out)
     assert m, out
@@ -240,6 +245,21 @@ class ColdCoastReplay(unittest.TestCase):
                 self.assertLess(abs(r['drogue_h'] - r['apogee_h']), 5.0)
                 self.assertLess(r['verr'], 3.5)
                 self.assertLess(r['mean'], 1.0)
+
+    def test_cold_boot_during_the_burn(self):
+        # Review 2026-12-26: a brownout at ignition is the likeliest rising
+        # case. Enabled at 35-300 m with 1-6 s of burn left at 30-45 m/s^2:
+        # the free-fall prediction is wrong while the motor burns, and the
+        # barometer corrects it. No false apogee, the drogue 0.5-0.7 s after
+        # the true apogee, the velocity error at most 16 m/s.
+        for v0, h0, burn, thrust in BURN:
+            with self.subTest(v0=v0, h0=h0, burn=burn, thrust=thrust):
+                r = run(self.exe, v0, h0, burn, thrust)
+                self.assertGreater(r['state_t'], r['apogee_t'] - 0.5)  # no false apogee
+                self.assertGreater(r['late'], 0.5)
+                self.assertLess(r['late'], 0.7)
+                self.assertLess(abs(r['drogue_h'] - r['apogee_h']), 5.0)
+                self.assertLess(r['verr'], 16.0)
 
     def test_imu_input_in_cold_coast_is_caught(self):
         # Fail-first: |f| - g as the input in a cold Coast.

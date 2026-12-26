@@ -347,11 +347,39 @@ void cold_ref_service(void)
   if (end_reason) end_record();
 }
 
+#ifdef SEDS_FIRMWARE_SIM_TEST
+/* Simulator builds only: the simulated station never admits a Launch, so
+ * write one LAUNCHED record and end it at once, through the real store
+ * path (a compaction included when due, and the verify read), so the stack
+ * low-water probe (cold_ref_stack_remaining) and g_cold_ref_writes cover
+ * the write. Never with a LAUNCHED record already stored. */
+static void sim_exercise_write(void)
+{
+  static unsigned sim_tries;
+  if (stored.state == COLD_REF_LAUNCHED || sim_tries >= COLD_REF_WRITE_TRIES) return;
+  ++sim_tries;
+  cold_ref_record r;
+  capture(&r);
+  if (!write_record(&r)) return;
+  r.state = COLD_REF_ENDED;
+  while (!write_record(&r) && sim_tries++ < COLD_REF_WRITE_TRIES) tx_thread_sleep(1U);
+}
+#endif
+
 static void cold_ref_thread_entry(ULONG input)
 {
   (void)input;
+#ifdef SEDS_FIRMWARE_SIM_TEST
+  bool exercised = false;
+#endif
   for (;;) {
     tx_thread_sleep(TX_TIMER_TICKS_PER_SECOND / 10U);
+#ifdef SEDS_FIRMWARE_SIM_TEST
+    if (!exercised && stored.state != COLD_REF_LAUNCHED && current() == Startup) {
+      sim_exercise_write();
+      exercised = g_cold_ref_writes >= 2U;
+    }
+#endif
     cold_ref_service();
   }
 }

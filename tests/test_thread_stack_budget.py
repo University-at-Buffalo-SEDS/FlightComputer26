@@ -73,6 +73,16 @@ class ThreadStackBudget(unittest.TestCase):
         task = glue[glue.index("/* Store task */"):]
         self.assertNotIn("message(", task)
         self.assertNotIn("log_metric(", task)
+        # The simulator's low-water probe covers a real record write: its
+        # builds write LAUNCHED and ENDED once (review 2026-12-26), and the
+        # probes require both writes and 2048 B left.
+        self.assertIn("static void sim_exercise_write(void)", glue)
+        self.assertIn("#ifdef SEDS_FIRMWARE_SIM_TEST\n    if (!exercised", glue)
+        board = json.loads((ROOT / "sim/board.json").read_text())
+        probes = {p["name"]: p for p in board["execution"]["memory_probes"]}
+        self.assertEqual(probes["cold_ref_writes"]["symbol"], "g_cold_ref_writes")
+        self.assertGreaterEqual(probes["cold_ref_writes"]["minimum"], 2)
+        self.assertGreaterEqual(probes["cold_ref_stack_remaining"]["minimum"], 2048)
 
     def test_threadx_pool_holds_every_task_stack(self):
         needed = sum(self.stacks.values()) + POOL_FIXED_OVERHEAD + \

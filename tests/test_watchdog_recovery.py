@@ -465,3 +465,23 @@ int main(void) {
                 exe=str(Path(directory)/('mpu'+str(enabled)))
                 subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-DBOARD_WATCHDOG_ENABLE='+str(enabled),'-x','c','-','-o',exe],input=stub+function+main,text=True,check=True)
                 subprocess.run([exe],check=True,timeout=5)
+
+
+class CheckpointCapacityTests(unittest.TestCase):
+    def test_checkpoint_payload_fits_and_the_simulator_checks_it(self):
+        # Regions that overrun PAYLOAD_CAPACITY make payload_transfer return 0,
+        # which silently refuses every resume (review 2026-12-26; about
+        # 1,425 of 2,048 B after g_fc_cold_resumed). The boot records the
+        # size, and the firmware simulation requires it within capacity.
+        import json
+        src = (ROOT / 'Core/Src/fc_watchdog_recovery.c').read_text()
+        self.assertIn('#define PAYLOAD_CAPACITY 2048U', src)
+        self.assertIn('if (r->size > PAYLOAD_CAPACITY - offset) return 0U;', src)
+        boot = src[src.index('void fc_watchdog_recovery_boot('):]
+        self.assertIn('const uint32_t size = payload_transfer(NULL, false);\n'
+                      '    g_fc_watchdog_payload_bytes = size;', boot)
+        board = json.loads((ROOT / 'sim/board.json').read_text())
+        probes = {p['name']: p for p in board['execution']['memory_probes']}
+        probe = probes['watchdog_checkpoint_bytes']
+        self.assertEqual(probe['symbol'], 'g_fc_watchdog_payload_bytes')
+        self.assertEqual((probe['minimum'], probe['maximum']), (1, 2048))

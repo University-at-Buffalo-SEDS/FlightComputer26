@@ -216,7 +216,13 @@ locked GPS altitude and position, and a state:
   an enable. A refused `ENDED` write is retried once a second until it lands
   or the next flight's `LAUNCHED` replaces it.
 
-The write stalls Sensor and Estimator while bank 2 is busy (row 800): under
+The write stalls Sensor and Estimator while bank 2 is busy (row 800;
+re-checked on the 2026-12-26 map: bank 2 still holds `HAL_DMA_IRQHandler`,
+the SPI DMA completion callbacks, the EXTI0/4/7 and FDCAN1_IT1 handlers,
+memcpy/memset/memmove, `arm_mat_add/sub/trans_f32`, `baro_read_u8` and the
+store code itself, about 197 KB of code; the GPDMA1 channel 0/1 handlers,
+the sensor and estimator task loops, the FSM and the descent filter are in
+bank 1 but call into bank 2): under
 1 ms for a normal write, about 10-20 ms when it compacts the store (1-2 % of
 writes). These are typical STM32H5 figures, still to be measured on the
 bench. The write lands about 0.1 s after the admission, almost always before
@@ -228,7 +234,18 @@ write's verify read), 1624 B through a compaction, `persistent_store_set`
 alone 1736 B; with exception frames about 2.3 KB, so 6 KB is about 2.6x. The
 task never sends a message itself (the router's frames would not fit); its
 low-water mark is `g_cold_ref_stack_free_min`, checked by the simulator's
-`cold_ref_stack_remaining` probe (at least 2048 B left).
+`cold_ref_stack_remaining` probe (at least 2048 B left). The simulated
+station never admits a Launch, so simulator builds (`SEDS_FIRMWARE_SIM_TEST`)
+write one `LAUNCHED` record and end it at once at boot, through the real
+store path; the `cold_ref_writes` probe requires both writes (in the
+firmware simulation and the memory profile; the short disconnected-CAN stage
+only observes it), so the stack probe covers a write and its verify read
+(4468 B left of 6144 in the memory profile).
+
+The 6 KB came out of RAM: the ThreadX pool grew by 6152 B, so the main
+(MSP, interrupt) stack's room between `_end` and `_estack` shrank from about
+26.2 KB to about 20.0 KB (19,968 B). Interrupts use far less and the
+simulator's stack probe passes; the real low-water mark is a bench check.
 
 The record is ended at Landed, so these leave a `LAUNCHED` record behind
 (armed for 24 h, still subject to the whole rule): a landing the FSM does not
@@ -393,7 +410,10 @@ Still to be measured on hardware:
   compaction (expect about 3.7 KB left of 6 KB);
 - time to a locked network time after a cold boot: it must lock well within
   the 30 s check (no time, no enable);
-- the barometer's real output period (the rule counts 20 samples per 1 s).
+- the barometer's real output period (the rule counts 20 samples per 1 s);
+- the main (MSP) stack's low-water mark: fill `_end`..`_estack` at boot (or
+  scan it with the debugger after a flight-like run with CAN, SD and sensor
+  traffic); 20.0 KB is left for interrupts.
 
 ### Diagnostics
 

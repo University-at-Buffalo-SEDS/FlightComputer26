@@ -45,6 +45,16 @@ class IsolatedCanSamplingTests(unittest.TestCase):
                     captured["count"] - execution["memory_probe_warmup_samples"], 2)
                 self.assertEqual(execution["memory_probes"][0]["minimum_gain"], 1)
 
+    def test_cold_ref_writes_are_observed_not_required_on_an_isolated_bus(self):
+        layout = {"execution": {"memory_probes": [
+            {"name": "cold_ref_writes", "symbol": "g_cold_ref_writes", "minimum": 2},
+            {"name": "cold_ref_stack_remaining", "symbol": "g_cold_ref_stack_free_min",
+             "minimum": 2048}]}}
+        run_full.configure_unacknowledged_can_layout(layout)
+        probes = {p["name"]: p for p in layout["execution"]["memory_probes"]}
+        self.assertNotIn("minimum", probes["cold_ref_writes"])
+        self.assertEqual(probes["cold_ref_stack_remaining"]["minimum"], 2048)
+
 
 if __name__ == "__main__":
     unittest.main()
