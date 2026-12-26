@@ -187,7 +187,8 @@ unchanged. LaunchCore's `docs/flash_ecc.md` lists the limits.
 bootloader reaches a board through a wired factory flash only; the delta OTA
 carries application images. Release sizes with 4.1.0: signing bootloader
 16,076 B of 16,384 (308 B spare; 4.0.0: 15,588 B), application 455,452 B of
-465,920.
+465,920. The Debug bootloader is 16,168 B, 216 B spare: a bootloader change
+of a few hundred bytes overflows the 16 KiB region in Debug first.
 
 ## Hardware checks before flight (HITL)
 
