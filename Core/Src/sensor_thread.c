@@ -1111,7 +1111,9 @@ static inline void fill_sequence_states(void)
   /* Ignition is owned by the Valve and Actuator boards; the FC only follows
    * Launch into flight mode. */
   if (fc_recovery_inhibits_pyro()) return;
-  message(id "ignition; flight mode", true);
+  /* A cold boot resumed in the air (cold_ref.h) also leaves here: no
+   * ignition happened. */
+  message(g_fc_cold_resumed ? id "cold resume; flight mode" : id "ignition; flight mode", true);
 }
 
 void sensor_thread_entry(ULONG _)

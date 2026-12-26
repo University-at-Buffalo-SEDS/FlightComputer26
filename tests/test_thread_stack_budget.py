@@ -53,7 +53,7 @@ class ThreadStackBudget(unittest.TestCase):
                             "TX_APP_MEM_POOL_SIZE")
         self.stacks = {name: _define(self.tasks, name) for name in (
             "TELEMETRY_STACK_BYTES", "CONTROL_STACK_BYTES", "ESTIMATOR_STACK_BYTES",
-            "SENSOR_STACK_BYTES")}
+            "SENSOR_STACK_BYTES", "COLD_REF_STACK_BYTES")}
 
     def test_router_callers_keep_the_measured_stack_budget(self):
         for name in ("TELEMETRY_STACK_BYTES", "CONTROL_STACK_BYTES",
@@ -62,6 +62,17 @@ class ThreadStackBudget(unittest.TestCase):
                 self.assertGreaterEqual(self.stacks[name], ROUTER_CALLER_MIN_BYTES)
                 self.assertEqual(self.stacks[name] % 8, 0)
         self.assertGreaterEqual(self.stacks["SENSOR_STACK_BYTES"], DIST_MIN_BYTES)
+
+    def test_cold_ref_task_keeps_its_measured_budget(self):
+        # The launch-record task's deepest static path is 2048 B (a store
+        # write's verify read; FC-Threads.h); keep at least 2.5x of it, and
+        # it never calls the SEDSnet router (no message() from that task).
+        self.assertGreaterEqual(self.stacks["COLD_REF_STACK_BYTES"], int(2.5 * 2048))
+        self.assertEqual(self.stacks["COLD_REF_STACK_BYTES"] % 8, 0)
+        glue = (ROOT / "Core/Src/cold_ref.c").read_text()
+        task = glue[glue.index("/* Store task */"):]
+        self.assertNotIn("message(", task)
+        self.assertNotIn("log_metric(", task)
 
     def test_threadx_pool_holds_every_task_stack(self):
         needed = sum(self.stacks.values()) + POOL_FIXED_OVERHEAD + \
@@ -82,10 +93,12 @@ class ThreadStackBudget(unittest.TestCase):
         probes = {p["symbol"]: p for p in layout["execution"]["memory_probes"]}
         for thread, symbol in (("telemetry_thread", "g_telemetry_stack_free_min"),
                                ("estimator_thread", "g_evaluation_stack_free_min"),
-                               ("sensor_thread", "g_distribution_stack_free_min")):
+                               ("sensor_thread", "g_distribution_stack_free_min"),
+                               ("cold_ref_thread", "g_cold_ref_stack_free_min")):
             with self.subTest(symbol=symbol):
                 self.assertIn(f"stack_sample_fill(&{thread}, &{symbol})", telemetry)
-                self.assertIn(f"thread == &{thread}", telemetry)
+                if thread != "cold_ref_thread":  # never a router caller
+                    self.assertIn(f"thread == &{thread}", telemetry)
                 self.assertGreaterEqual(probes[symbol].get("minimum", 0), 2048)
 
 

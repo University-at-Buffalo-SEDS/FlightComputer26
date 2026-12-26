@@ -2,7 +2,7 @@
  *
  * ./harness key=value ...   one scenario; prints its verdict
  *   kind   pad | walk | linear | ballistic | boost | coast | doorslam | hvac |
- *          gust | drop | steps
+ *          gust | drop | steps | jumps
  *   v      m/s (linear, ballistic start, boost/coast start), up positive
  *   a      m/s^2 (boost), h0 m above the saved pad at the boot
  *   dur    s the motion lasts (linear; then the vehicle rests), 0: always;
@@ -17,6 +17,8 @@
  *   gps    0/1, vacc m, gpsoff m (GPS minus true height), ground 0/1 (saved),
  *          gpsh m from the pad (north), glag s the fix lags the truth
  *   recent 0/1 (the record's 24 h check), baro 0/1, pn Pa of noise, seed
+ *   bper ms barometer period (40), jit ms uniform jitter, drop: every drop-th
+ *          sample lost (0 none)
  * Output: "verdict=<RISING|FALLING|GIVE_UP|PENDING> t=<s> why=<n> h=<m> v=<m/s>"
  */
 #include "cold_boot_rule.h"
@@ -35,10 +37,10 @@
 
 static struct {
   char kind[16], imu[16];
-  double v, a, h0, dur, swing, u, ramp, weather, wrate, vacc, gpsoff, pn, gsign, gpsh, glag, vamp, amp, hramp;
-  int gps, ground, recent, baro;
+  double v, a, h0, dur, swing, u, ramp, weather, wrate, vacc, gpsoff, pn, gsign, gpsh, glag, vamp, amp, hramp, bper, jit;
+  int gps, ground, recent, baro, drop;
   unsigned seed;
-} s = {"pad", "still", 0, 0, 0, 0, 0.3, 0, 5, 0, 0, 3, 0, 0.9, 1, 50, 0, 0, -1, 3, 0, 1, 1, 1, 1};
+} s = {"pad", "still", 0, 0, 0, 0, 0.3, 0, 5, 0, 0, 3, 0, 0.9, 1, 50, 0, 0, -1, 3, 40, 0, 0, 1, 1, 1, 0, 1};
 
 static unsigned rng = 1;
 static double uni(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (rng & 0xffffff) / 16777216.0; }
@@ -75,6 +77,11 @@ static void truth(double t, double *h, double *v)
     if (t < 5.0) *h = 0.0; else if (t < 5.45) { const double q = t - 5.0; *h = -0.5 * G * q * q; *v = -G * q; } else *h = -1.0;
   } else if (!strcmp(k, "steps")) {
     *h = s.h0 + s.v * floor(t); /* jumps of v metres each second */
+  } else if (!strcmp(k, "jumps")) {
+    /* A smooth fall at v with a jump of amp metres between the 1 s windows
+     * (they start 0.3 s after the boot): each window fits, the whole does
+     * not add up. */
+    *h = s.h0 + s.v * t - s.amp * floor((t - 0.28) / 1.0);
   } else { *h = 0.0; }
 }
 
@@ -128,8 +135,8 @@ int main(int argc, char **argv)
 #define I(f) if (!strcmp(key, #f)) { s.f = atoi(val); continue; }
     if (!strcmp(key, "kind")) { snprintf(s.kind, sizeof s.kind, "%s", val); continue; }
     if (!strcmp(key, "imu")) { snprintf(s.imu, sizeof s.imu, "%s", val); continue; }
-    D(v) D(a) D(h0) D(dur) D(swing) D(u) D(ramp) D(weather) D(wrate) D(vacc) D(gpsoff) D(pn) D(gsign) D(gpsh) D(glag) D(vamp) D(amp) D(hramp)
-    I(gps) I(ground) I(recent) I(baro)
+    D(v) D(a) D(h0) D(dur) D(swing) D(u) D(ramp) D(weather) D(wrate) D(vacc) D(gpsoff) D(pn) D(gsign) D(gpsh) D(glag) D(vamp) D(amp) D(hramp) D(bper) D(jit)
+    I(gps) I(ground) I(recent) I(baro) I(drop)
     if (!strcmp(key, "seed")) { s.seed = (unsigned)atoi(val); continue; }
     return 2;
   }
@@ -140,6 +147,8 @@ int main(int argc, char **argv)
   cold_boot_begin(&c, &ref, boot);
   uint8_t verdict = COLD_BOOT_PENDING;
   uint32_t t;
+  double next_baro = boot + 300.0;
+  unsigned baro_k = 0U;
   for (t = boot; t < boot + 60000u && cold_boot_pending(&c); ++t) {
     const double ts = (t - boot) * 0.001;
     if (t >= boot + 300u && (t - boot) % 10u == 0u && strcmp(s.imu, "none")) {
@@ -153,7 +162,11 @@ int main(int argc, char **argv)
       cold_boot_gps_fix(&c, &g);
     }
     cold_boot_time(&c, s.recent != 0);
-    if (s.baro && t >= boot + 300u && (t - boot) % 40u == 0u) {
+    if (s.baro && t >= boot + 300u && (double)t >= next_baro) {
+      /* The barometer's period (ODR), its jitter, and dropped samples. */
+      next_baro += s.bper + s.jit * (2.0 * uni() - 1.0);
+      ++baro_k;
+      if (s.drop > 0 && baro_k % (unsigned)s.drop == 0U) continue;
       double h, v; truth(ts, &h, &v);
       /* The weather moves the pressure, not the vehicle (GPS sees no drift). */
       const float p = (float)(pressure_at(h + s.weather + s.wrate * ts) + extra_pa(ts) + s.pn * gauss());

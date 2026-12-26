@@ -24,7 +24,7 @@ typedef struct { int unused; } TX_BYTE_POOL;
 #define STATE_HISTORY 8
 #define REEF_TARGET_ALT 457.2f
 #define COLD_REF_PRIORITY 6
-#define COLD_REF_STACK_BYTES 2048U
+#define COLD_REF_STACK_BYTES (6U * 1024U)
 
 enum { Startup, Idle, Armed, Launch, Burnout, Coast, Apogee, Descent, Reef, Landed, Recovery };
 enum { Launch_Requested = 1, Postinit_Requested = 2 };
@@ -50,7 +50,7 @@ static inline uint32_t current(void) { return sm.flight; }
 /* Test controls and observations. */
 extern uint32_t stub_now_ms;
 extern uint64_t stub_unix_ms;
-extern bool stub_admitted, stub_can_actuate, stub_admit_refuses, stub_store_fails;
+extern bool stub_admitted, stub_can_actuate, stub_admit_refuses, stub_store_fails, stub_stopped;
 extern uint32_t stub_resumed;
 extern int stub_admit_calls, stub_descent_calls, stub_resume_calls, stub_keep_calls,
            stub_retire_calls, stub_irq_depth;

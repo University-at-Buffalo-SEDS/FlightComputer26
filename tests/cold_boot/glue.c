@@ -18,7 +18,7 @@ volatile gps_nav g_gps_nav;
 TX_THREAD estimator_thread;
 uint32_t stub_now_ms;
 uint64_t stub_unix_ms;
-bool stub_admitted, stub_can_actuate = true, stub_admit_refuses, stub_store_fails;
+bool stub_admitted, stub_can_actuate = true, stub_admit_refuses, stub_store_fails, stub_stopped;
 uint32_t stub_resumed;
 int stub_admit_calls, stub_descent_calls, stub_resume_calls, stub_keep_calls, stub_retire_calls,
     stub_irq_depth;
@@ -95,6 +95,9 @@ bool fc_recovery_admit_cold_resume(void)
   return true;
 }
 void fc_recovery_ota_reset_retire_locked(void) { ++stub_retire_calls; }
+/* An operator Stop/ABORT latches manual_stop and requires a new flight. */
+bool fc_recovery_abort_latched(void) { return stub_stopped; }
+bool fc_recovery_requires_new_flight(void) { return stub_stopped; }
 void control_keep_baro_reference(void) { ++stub_keep_calls; }
 bool fc_gps_rail(float *lat, float *lon) { *lat = 43.0f; *lon = -78.8f; return true; }
 
@@ -215,6 +218,24 @@ int main(int argc, char **argv)
     for (int k = 0; k < 5; ++k) cold_ref_service();
     sm.flight = Landed;
     for (int k = 0; k < 5; ++k) cold_ref_service();
+  } else if (!strcmp(c, "abort")) {
+    /* Launch, then the operator's ABORT (manual stop) in flight. */
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+    stub_stopped = true;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+  } else if (!strcmp(c, "end_retry")) {
+    /* Landed while the store refuses: ENDED is retried every
+     * COLD_REF_END_RETRY passes, not every pass. */
+    stub_admitted = true;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+    fail_sets = sets + 1000;
+    sm.flight = Landed;
+    for (int k = 0; k < 55; ++k) cold_ref_service();
+    printf("sets=%d\n", sets);
+    fail_sets = 0;
+    for (int k = 0; k < 11; ++k) cold_ref_service();
   } else if (!strcmp(c, "postinit")) {
     stub_admitted = true;
     for (int k = 0; k < 5; ++k) cold_ref_service();
@@ -232,6 +253,7 @@ int main(int argc, char **argv)
   } else if (strcmp(c, "boot")) {
     return 2;
   }
+  cold_ref_report(); /* the telemetry task's notes, to stderr */
   report();
   return 0;
 }

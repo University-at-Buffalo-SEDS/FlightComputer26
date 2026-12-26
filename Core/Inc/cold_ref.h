@@ -18,8 +18,9 @@
  * Launch too; never an operator Kalman start, FAKESTATION or other internal
  * Launch), from the lowest-priority task, about 0.1 s after the admission:
  * the Launch path itself is not changed. Rewritten ENDED when the FC
- * reaches Landed, when a Postinit is requested, and when a cold boot's check
- * gives up: each only ever removes an enable. A torn write reads back as the
+ * reaches Landed, when a Postinit is requested, when the operator's Stop or
+ * a reset leaves the flight needing a new Launch, and when a cold boot's
+ * check gives up: each only ever removes an enable. A torn write reads back as the
  * previous record (the store's boot repair) or as damage: no enable.
  */
 #ifndef COLD_REF_H
@@ -84,6 +85,9 @@ void cold_ref_check_gps(uint32_t fix_ms, float alt_m, float lat, float lon);
 /* The lowest-priority store task, and one pass of it (every 100 ms). */
 unsigned int create_cold_ref_thread(void *byte_pool);
 void cold_ref_service(void);
+/* Telemetry task, every loop: the record's notes to the station (boot
+ * state, written with its flags, ended with the reason, write refused). */
+void cold_ref_report(void);
 
 /* sensor_thread.c: the newest GPS position (the pad, before Launch). */
 bool fc_gps_rail(float *lat, float *lon);

@@ -81,6 +81,8 @@ static bool gps_good(const cold_boot_ref *r, const cold_boot_gps *g, uint32_t en
 {
   if (!r->gps_ground_ok || !r->pad_ok) return false;
   if (g->fix_type < 3U || g->fix_type > 4U || g->num_sv < COLD_BOOT_GPS_SV) return false;
+  /* Unknown accuracy (NMEA: -1) never qualifies: such a receiver neither
+   * confirms nor vetoes (docs/watchdog.md). */
   if (!(g->v_acc >= 0.0f && g->v_acc <= COLD_BOOT_GPS_VACC_M)) return false;
   if (!(g->h_acc >= 0.0f && g->h_acc <= COLD_BOOT_GPS_HACC_M)) return false;
   if ((uint32_t)(end_ms - g->fix_ms) > COLD_BOOT_GPS_AGE_MS) return false;

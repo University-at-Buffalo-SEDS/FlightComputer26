@@ -175,6 +175,13 @@ class DeployBackup(unittest.TestCase):
         self.assertIn('backup_drogue_due(timer_fetch(LaunchClock), climbing)', backup)
         self.assertIn('release_parachute(false, false);', backup)
         self.assertIn('backup_dr_measured_only(&dr);', backup)
+        # Never after a cold boot (cold_ref.h), also after a watchdog restart
+        # of that flight: the flag is checkpointed with the evaluation
+        # (review 2026-12-26).
+        self.assertIn('if (g_fc_cold_resumed) return;', backup)
+        regions = est[est.index('const fc_resume_region fc_resume_evaluation[]'):]
+        regions = regions[:regions.index('};')]
+        self.assertIn('FC_RESUME_REGION(g_fc_cold_resumed)', regions)
         descent = est[est.index('void estimator_descent_step('):]
         descent = descent[:descent.index('\n}\n')]
         self.assertIn('descent_dead_reckon(t);', descent)

@@ -34,6 +34,7 @@ extern int telemetry_router_leave(void);
 #include "fctypes.h"
 #include "fcapi.h"
 #include "FC-Threads.h"
+#include "cold_ref.h"
 #include "can_bus.h"
 #include "simulation.h"
 #include "testing.h"
@@ -175,6 +176,9 @@ volatile uint32_t g_evaluation_stack_free_min
     __attribute__((used, externally_visible)) = ESTIMATOR_STACK_BYTES;
 volatile uint32_t g_distribution_stack_free_min
     __attribute__((used, externally_visible)) = SENSOR_STACK_BYTES;
+/* The launch-record task (cold_ref.c): no router call, but a store write. */
+volatile uint32_t g_cold_ref_stack_free_min
+    __attribute__((used, externally_visible)) = COLD_REF_STACK_BYTES;
 
 static void stack_note_free(volatile uint32_t *low_water, uint32_t free_bytes) {
   if (free_bytes < *low_water) {
@@ -197,7 +201,7 @@ static void stack_sample_fill(const TX_THREAD *thread,
                                         (uintptr_t)thread->tx_thread_stack_start));
 }
 
-/* The fill scan walks every untouched word of three stacks, which dominated
+/* The fill scan walks every untouched word of four stacks, which dominated
  * the telemetry loop. Low-water marks only fall, so one scan per second loses
  * nothing; the live-PSP sample below still runs on every routing callback. */
 #define TELEMETRY_STACK_SCAN_PERIOD_TICKS ((ULONG)TX_TIMER_TICKS_PER_SECOND)
@@ -216,6 +220,7 @@ static void telemetry_sample_stack_margin(void) {
   stack_sample_fill(&telemetry_thread, &g_telemetry_stack_free_min);
   stack_sample_fill(&estimator_thread, &g_evaluation_stack_free_min);
   stack_sample_fill(&sensor_thread, &g_distribution_stack_free_min);
+  stack_sample_fill(&cold_ref_thread, &g_cold_ref_stack_free_min);
 }
 
 /* Stack-fill scanning only sees bytes that a function actually writes.  Large
@@ -1739,6 +1744,7 @@ void telemetry_thread_entry(ULONG _)
 
     g_telemetry_service_stage = 64U;
     telemetry_sample_stack_margin();
+    cold_ref_report(); /* launch-record notes (cold_ref.h) */
     g_telemetry_loop_completions++;
     board_watchdog_progress(BOARD_WATCHDOG_NETWORK);
 

@@ -68,6 +68,7 @@
       {"name": "telemetry_stack_remaining", "symbol": "g_telemetry_stack_free_min", "minimum": 8192},
       {"name": "evaluation_stack_remaining", "symbol": "g_evaluation_stack_free_min", "minimum": 2048},
       {"name": "distribution_stack_remaining", "symbol": "g_distribution_stack_free_min", "minimum": 2048},
+      {"name": "cold_ref_stack_remaining", "symbol": "g_cold_ref_stack_free_min", "minimum": 2048},
       {"name": "peer_mask", "symbol": "g_telemetry_peer_mask"},
       {"name": "discovery_seen", "symbol": "g_telemetry_discovery_seen"},
       {"name": "timesync_valid", "symbol": "g_telemetry_timesync_valid"},

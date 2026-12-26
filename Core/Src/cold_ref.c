@@ -15,10 +15,12 @@
 #include "telemetry.h"
 #endif
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 
 #define id "CB "
 #define COLD_REF_WRITE_TRIES 10U
+#define COLD_REF_END_RETRY   10U  /* passes (1 s) between refused ENDED writes */
 
 volatile uint32_t g_cold_ref_state __attribute__((used));
 volatile uint32_t g_cold_ref_check __attribute__((used));
@@ -36,9 +38,29 @@ static cold_boot_rule check;
 static volatile bool check_recent;  /* store task -> acquisition */
 static volatile bool give_up_end;   /* acquisition -> store task (E3) */
 static uint32_t last_fix_ms;
-static TX_THREAD cold_ref_thread;
+TX_THREAD cold_ref_thread;
 
 void control_keep_baro_reference(void);
+
+/* Station-visible notes (docs/watchdog.md, "Cold boot in the air"): one
+ * critical message at boot, per record write and per end, sent from the
+ * telemetry task (cold_ref_report(); never from the store task, whose stack
+ * has no room for the router). Single producer (boot, then the store task),
+ * single consumer; a full ring drops the newest. */
+enum { NOTE_BOOT = 1, NOTE_WRITTEN, NOTE_ENDED, NOTE_FAILED };
+enum { END_LANDED = 1, END_POSTINIT, END_GAVE_UP, END_STOP };
+#define NOTE_RING 4U
+static volatile uint32_t notes[NOTE_RING];
+static volatile uint32_t note_head, note_tail;
+
+static void post_note(uint32_t kind, uint32_t reason)
+{
+  if ((uint32_t)(note_head - note_tail) >= NOTE_RING) return;
+  notes[note_head % NOTE_RING] = (kind << 24) | (reason << 16) |
+                                 ((uint32_t)stored.state << 8) | stored.flags;
+  __asm volatile("" ::: "memory");
+  ++note_head;
+}
 
 static void set_stored(const cold_ref_record *r)
 {
@@ -59,6 +81,7 @@ void cold_ref_boot_read(void)
     ++g_cold_ref_errors; /* damaged or unreadable: no record, no enable */
   }
   set_stored(&r);
+  post_note(NOTE_BOOT, 0U);
 }
 
 void cold_ref_boot_arm(uint32_t reset_flags)
@@ -175,6 +198,40 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
   }
 }
 
+/* Telemetry task: send the pending notes as critical messages. */
+void cold_ref_report(void)
+{
+  while (note_tail != note_head) {
+    const uint32_t n = notes[note_tail % NOTE_RING];
+    __asm volatile("" ::: "memory");
+    ++note_tail;
+    const uint32_t kind = n >> 24, reason = (n >> 16) & 0xffU, state = (n >> 8) & 0xffU,
+                   flags = n & 0xffU;
+    char flag_text[32];
+    snprintf(flag_text, sizeof flag_text, "%s%s%s%s",
+             (flags & COLD_REF_F_TIME) ? " time" : " NO-TIME",
+             (flags & COLD_REF_F_BARO) ? " baro" : " NO-BARO",
+             (flags & COLD_REF_F_GPS) ? " gps" : "", (flags & COLD_REF_F_PAD) ? " pad" : "");
+    char text[112];
+    if (kind == NOTE_BOOT) {
+      snprintf(text, sizeof text, id "launch record at boot: %s%s",
+               state == COLD_REF_LAUNCHED ? "LAUNCHED" : state == COLD_REF_ENDED ? "ended" : "none",
+               state == COLD_REF_LAUNCHED ? flag_text : "");
+    } else if (kind == NOTE_WRITTEN) {
+      snprintf(text, sizeof text, id "launch record written:%s%s", flag_text,
+               !(flags & COLD_REF_F_TIME) ? " (no locked network time: no cold resume this flight)"
+               : !(flags & COLD_REF_F_BARO) ? " (no pad pressure: no cold resume this flight)" : "");
+    } else if (kind == NOTE_ENDED) {
+      snprintf(text, sizeof text, id "launch record ended: %s",
+               reason == END_LANDED ? "landed" : reason == END_POSTINIT ? "Postinit"
+               : reason == END_GAVE_UP ? "cold-boot check gave up" : "Stop or reset");
+    } else {
+      snprintf(text, sizeof text, id "launch record not written (store refused): no cold resume this flight");
+    }
+    message(text, true);
+  }
+}
+
 /* Store task */
 
 static uint64_t locked_unix_ms(void)
@@ -223,17 +280,27 @@ static void capture(cold_ref_record *r)
   if (fc_gps_rail(&r->pad_lat, &r->pad_lon)) r->flags |= COLD_REF_F_PAD;
 }
 
-static void end_record(void)
-{
-  if (stored.state != COLD_REF_LAUNCHED) return;
-  cold_ref_record r = stored;
-  r.state = COLD_REF_ENDED;
-  (void)write_record(&r);
-}
-
 /* The store task's state (its stack in all but name). */
 static bool written, postinit_seen, cold_seen, service_started;
-static unsigned tries;
+static unsigned tries, end_wait;
+static uint32_t end_reason; /* END_*: an ENDED is due (0: none) */
+
+/* ENDED is due: retried every COLD_REF_END_RETRY passes while the store
+ * refuses it, until it lands or a new flight's LAUNCHED supersedes it. */
+static void end_record(void)
+{
+  if (stored.state != COLD_REF_LAUNCHED) { end_reason = 0U; return; }
+  if (end_wait) { --end_wait; return; }
+  cold_ref_record r = stored;
+  r.state = COLD_REF_ENDED;
+  if (write_record(&r)) { post_note(NOTE_ENDED, end_reason); end_reason = 0U; }
+  else end_wait = COLD_REF_END_RETRY;
+}
+
+static void end_due(uint32_t reason)
+{
+  if (!end_reason && stored.state == COLD_REF_LAUNCHED) end_reason = reason;
+}
 
 /* One pass of the store task, every 100 ms. */
 void cold_ref_service(void)
@@ -258,15 +325,26 @@ void cold_ref_service(void)
     capture(&r);
     ++tries;
     written = write_record(&r);
+    if (written) {
+      end_reason = 0U; /* the new flight's record supersedes any due end */
+      end_wait = 0U;
+      post_note(NOTE_WRITTEN, 0U);
+    } else if (tries == COLD_REF_WRITE_TRIES) {
+      post_note(NOTE_FAILED, 0U);
+    }
   }
 
-  /* E1-E3: each only removes an enable. */
+  /* E1-E4: each only removes an enable. */
   const fu32 conf = load(&g_conf, Acq);
   const bool postinit = (conf & option(Postinit_Requested)) != 0U;
-  if (current() >= Landed && current() <= Recovery) end_record();
-  if (postinit && !postinit_seen) end_record();
+  if (current() >= Landed && current() <= Recovery) end_due(END_LANDED);       /* E1 */
+  if (postinit && !postinit_seen) end_due(END_POSTINIT);                       /* E2 */
   postinit_seen = postinit;
-  if (give_up_end) { give_up_end = false; end_record(); }
+  if (give_up_end) { give_up_end = false; end_due(END_GAVE_UP); }              /* E3 */
+  /* E4: the operator's Stop/ABORT (or a reset) ended the flight; a later
+   * brownout must not re-enable deployment against it. */
+  if (fc_recovery_abort_latched() || fc_recovery_requires_new_flight()) end_due(END_STOP);
+  if (end_reason) end_record();
 }
 
 static void cold_ref_thread_entry(ULONG input)

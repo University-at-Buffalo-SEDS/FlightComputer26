@@ -43,6 +43,9 @@ const fc_resume_region fc_resume_evaluation[] = {
   FC_RESUME_REGION(sm),
   FC_RESUME_REGION(extremes),
   FC_RESUME_REGION(backup_armed),
+  /* A watchdog restart of a cold-resumed flight stays one (cold_ref.h): no
+   * drogue timer, no IMU input in its Coast. */
+  FC_RESUME_REGION(g_fc_cold_resumed),
   { NULL, 0U }
 };
 #endif
@@ -1062,6 +1065,12 @@ static void descent_dead_reckon(uint32_t t)
  * barometer is implausible or silent and a fix is fresh and moving; else
  * the dead-reckoned prediction. Then the state machine. Also run by the
  * IGT host replay. */
+/* A cold-resumed climb (cold_ref.h), before Apogee. */
+static inline bool cold_coast(void)
+{
+  return g_fc_cold_resumed && current() < Apogee;
+}
+
 void estimator_descent_step(fu32 conf, float dt, est_input in)
 {
   const uint32_t t = now_ms();
@@ -1080,7 +1089,14 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
   float a_imu = 0.0f;
   const bool final_approach = current() >= Reefing && svec(1).alt <= GPS_VEL_MIN_ALT_M;
   const bool imu_in = desc_imu_take(t, &a_imu) && current() < Landed && !final_approach;
-  if (imu_in)
+  if (cold_coast())
+  {
+    /* A cold boot resumed rising (cold_ref.h): no attitude, and |f| - g reads
+     * drag - g in coast, off by twice the drag. Predict free fall, the drag
+     * as the input's error, until Apogee. */
+    descent_predict_accel(dt, -GRAVITY_SI, COLD_COAST_SIGMA_MPS2 * COLD_COAST_SIGMA_MPS2);
+  }
+  else if (imu_in)
   {
     descent_predict_accel(dt, a_imu, DESC_IMU_SIGMA_MPS2 * DESC_IMU_SIGMA_MPS2);
     ++g_fc_desc_imu_steps;

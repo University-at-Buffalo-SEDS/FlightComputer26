@@ -213,6 +213,43 @@ class ColdRefGlueTests(unittest.TestCase):
                 self.assertEqual(v['record']['state'], ENDED)
                 self.assertEqual(v['record']['p0'], 91000.0)
 
+    def notes(self, case, *args):
+        return subprocess.run([str(self.exe), str(self.store), case, *args], capture_output=True,
+                              text=True, timeout=120, check=True)
+
+    def test_operator_abort_ends_the_record(self):
+        # Review 2026-12-26 (3): a Stop/ABORT latches manual_stop and a new
+        # flight; the record ends, so a later brownout is not armed.
+        v = self.boot('abort')
+        self.assertEqual(v['writes'], 2)
+        self.assertEqual(v['record']['state'], ENDED)
+        v = self.boot('fly', 'profile=drogue', 'dur=8')
+        self.assertEqual((v['check'], v['cold'], v['admit']), (NONE, 0, 0))
+
+    def test_ended_retry_is_rate_limited(self):
+        run = self.notes('end_retry')
+        sets = int(re.search(r'sets=(\d+)', run.stdout).group(1))
+        self.assertEqual(sets, 1 + 5)  # LAUNCHED, then one try per 11 passes
+        self.assertEqual(parse(run.stdout)['record']['state'], ENDED)
+
+    def test_station_sees_the_record(self):
+        # Review 2026-12-26 (6, 7): one critical message per boot, write and
+        # end, naming the flags, and the reason when no cold resume is
+        # possible this flight.
+        err = self.notes('launch').stderr
+        self.assertIn('launch record at boot: none', err)
+        self.assertIn('launch record written: time baro gps pad', err)
+        err = self.notes('landed', 'unix=0').stderr
+        self.assertIn('launch record at boot: LAUNCHED time baro gps pad', err)
+        self.assertIn('launch record ended: landed', err)
+        self.store.unlink()
+        err = self.notes('launch', 'unix=0').stderr
+        self.assertIn('launch record written: NO-TIME baro gps pad (no locked network time', err)
+        err = self.notes('abort').stderr
+        self.assertIn('launch record ended: Stop or reset', err)
+        err = self.notes('launch', 'fail=-1').stderr
+        self.assertIn('launch record not written', err)
+
     def test_h1_hitl_launch_then_bench_power_cycle_never_enables(self):
         # msg453: a HITL Launch writes; the bench power cycle afterwards must
         # not enable, and gives up at 30 s, ending the record.

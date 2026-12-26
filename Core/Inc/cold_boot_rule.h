@@ -73,7 +73,7 @@
 #include <stdint.h>
 
 #define COLD_BOOT_WIN_MS       1000U
-#define COLD_BOOT_N            25U
+#define COLD_BOOT_N            20U     /* of 25 at 25 Hz: ODR to 20 % slow or 5 drops */
 #define COLD_BOOT_SPAN_MS      600U
 #define COLD_BOOT_GAP_MS       250U
 #define COLD_BOOT_WINDOW_MS    30000U  /* after the first barometer sample */

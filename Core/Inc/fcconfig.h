@@ -189,6 +189,9 @@
 #define DESC_IMU_SIGMA_MPS2    2.0f
 #define DESC_IMU_MAX_MPS2      (GRAVITY_SI * 15.0f)  /* larger samples are not used */
 #define DESC_IMU_FRESH_MS      200U
+/* A cold-resumed coast (cold_ref.h) predicts free fall; drag up to about
+ * 1 g at the speeds it can enable at is the input's error. */
+#define COLD_COAST_SIGMA_MPS2  8.0f
 /* The magnitude's bias (accelerometer scale and offset: 0.26 m/s^2 in the
  * IGT replay's IMU, 26 m/s of velocity over 100 s of descent) is the descent
  * filter's fifth state, observed through the barometer and GPS and held

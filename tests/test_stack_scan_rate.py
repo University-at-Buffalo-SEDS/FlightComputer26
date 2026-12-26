@@ -30,15 +30,16 @@ class StackScanRate(unittest.TestCase):
 typedef uint32_t ULONG;  /* ThreadX ULONG on the Cortex-M33 port */
 typedef int TX_THREAD;
 #define TX_TIMER_TICKS_PER_SECOND 1000
-static TX_THREAD telemetry_thread, estimator_thread, sensor_thread;
+static TX_THREAD telemetry_thread, estimator_thread, sensor_thread, cold_ref_thread;
 static volatile uint32_t g_telemetry_stack_free_min, g_evaluation_stack_free_min,
-    g_distribution_stack_free_min;
+    g_distribution_stack_free_min, g_cold_ref_stack_free_min;
 static ULONG now;
-static unsigned fills[3];
+static unsigned fills[4];
 static ULONG tx_time_get(void) { return now; }
 static void stack_sample_fill(const TX_THREAD *thread, volatile uint32_t *low) {
   (void)low;
-  fills[thread == &telemetry_thread ? 0 : thread == &estimator_thread ? 1 : 2]++;
+  fills[thread == &telemetry_thread ? 0 : thread == &estimator_thread ? 1 :
+        thread == &sensor_thread ? 2 : 3]++;
 }
 ''' + production + r'''
 static void run(ULONG first, ULONG ticks) {
@@ -57,13 +58,13 @@ static void run(ULONG first, ULONG ticks) {
     }
   }
   assert(scans == ticks / TX_TIMER_TICKS_PER_SECOND + 1U);
-  assert(fills[0] == fills[1] && fills[1] == fills[2]);
+  assert(fills[0] == fills[1] && fills[1] == fills[2] && fills[2] == fills[3]);
 }
 int main(void) {
   run(0U, 10000U);                    /* the first pass scans at once */
   assert(g_telemetry_stack_scans == 11U && fills[0] == 11U);
   /* The 32-bit ThreadX tick wraps without stalling or bunching scans. */
-  g_telemetry_stack_scans = 0U; fills[0] = fills[1] = fills[2] = 0U;
+  g_telemetry_stack_scans = 0U; fills[0] = fills[1] = fills[2] = fills[3] = 0U;
   run(0xFFFFF000UL, 10000U);
   return 0;
 }
@@ -76,7 +77,7 @@ int main(void) {
         body = body[:body.index('\n}\n')]
         self.assertIn('tx_time_get()', body)
         for symbol in ('g_telemetry_stack_free_min', 'g_evaluation_stack_free_min',
-                       'g_distribution_stack_free_min'):
+                       'g_distribution_stack_free_min', 'g_cold_ref_stack_free_min'):
             self.assertIn(symbol, body)
 
 

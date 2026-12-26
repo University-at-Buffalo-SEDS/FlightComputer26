@@ -210,14 +210,32 @@ locked GPS altitude and position, and a state:
   (`tests/test_cold_boot_launch_guard.py`). An operator Kalman start (the
   bench's HITL evaluation), FAKESTATION and every other internal Launch write
   nothing.
-- `ENDED`: written at Landed..Recovery, at a Postinit request, and when a
-  cold boot's check gives up. Each only ever removes an enable.
+- `ENDED`: written at Landed..Recovery, at a Postinit request, when the
+  operator's Stop/ABORT (manual stop) or a reset leaves the flight needing a
+  new Launch, and when a cold boot's check gives up. Each only ever removes
+  an enable. A refused `ENDED` write is retried once a second until it lands
+  or the next flight's `LAUNCHED` replaces it.
 
 The write stalls Sensor and Estimator while bank 2 is busy (row 800): under
 1 ms for a normal write, about 10-20 ms when it compacts the store (1-2 % of
 writes). These are typical STM32H5 figures, still to be measured on the
 bench. The write lands about 0.1 s after the admission, almost always before
 liftoff. A torn write reads back as the previous record or as no record.
+
+The store task's stack is 6 KB (`COLD_REF_STACK_BYTES`). Measured at the LTO
+link with `-fstack-usage -fcallgraph-info`: 2048 B on its deepest path (the
+write's verify read), 1624 B through a compaction, `persistent_store_set`
+alone 1736 B; with exception frames about 2.3 KB, so 6 KB is about 2.6x. The
+task never sends a message itself (the router's frames would not fit); its
+low-water mark is `g_cold_ref_stack_free_min`, checked by the simulator's
+`cold_ref_stack_remaining` probe (at least 2048 B left).
+
+The record is ended at Landed, so these leave a `LAUNCHED` record behind
+(armed for 24 h, still subject to the whole rule): a landing the FSM does not
+call Landed (it needs the estimate at most `LANDED_MAX_ALT`, 60 m, above
+the pad: a landing on higher ground), the power switched off before Landed,
+and a pad scrub that ends with neither a Stop/ABORT nor a Postinit. After any
+of them request Postinit (it ends the record) before the avionics travel.
 
 ### Who is checked
 
@@ -231,11 +249,15 @@ starts as before.
 Enable only when all of these hold:
 
 - no explicit hold (Stop, commissioning, monitor, reset): checked at the
-  admission (`fc_recovery_admit_cold_resume`);
+  admission (`fc_recovery_admit_cold_resume`). A commissioning marker refuses
+  here even from a damaged store (only the warm resume drops that one; a
+  damaged store also means no record);
 - the record is from the last 24 h by locked network time (SEDSnet, error
   bound at most 10 s; at most 60 s ahead); no time, no enable;
-- the barometer, in 1 s windows (at least 25 samples over 600 ms, quadratic
-  fit, height above the saved pad pressure), shows path Q or path D, with the
+- the barometer, in 1 s windows (at least 20 samples over 600 ms: 25 at
+  25 Hz, so an output rate up to 20 % slow or 5 lost samples per window still
+  counts; quadratic fit, height above the saved pad pressure), shows path Q
+  or path D, with the
   newest window ending at least 30 m above the saved pad;
 - no good GPS fix puts the vehicle on the ground at the pad (the GPS veto).
 
@@ -247,7 +269,8 @@ at least 5 m/s in both, and either 15 m/s or more in both or a GPS
 confirmation in both: 3D fix, 6 or more satellites, vAcc at most 8 m, hAcc at
 most 10 m, fix at most 1.5 s old, within 3 km of the saved pad, at least
 20 m + 3 vAcc above the saved ground, and a GPS vertical speed within 3 m/s
-of the barometer's and at least 3 m/s. The 5 m/s GPS clause rests on an operating
+of the barometer's and at least 3 m/s (a fix without accuracy figures, as
+from NMEA, never confirms). The 5 m/s GPS clause rests on an operating
 assumption (Rylan, msg460): the avionics are powered only on the pad and in
 flight, never in a car, and the record is `ENDED` at Landed, so any road
 travel comes after it is closed.
@@ -265,7 +288,9 @@ newest windows, within 200 m of the saved pad, at most 20 m + 3 vAcc above
 the saved ground and with a vertical speed of at most 3 m/s blocks every
 enable. It never needs GPS. A fix lagging up to 2 s in boost still reports the
 climb, and near apogee (the only slow phase) the vehicle is hundreds of metres
-above the ground, far beyond multipath errors (tested).
+above the ground, far beyond multipath errors (tested). A receiver that
+reports no accuracy (NMEA: vAcc and hAcc unknown) never qualifies, so with
+it the veto is off and the rule stands on the barometer alone.
 
 The check gives up 30 s after its first barometer sample (35 s with none),
 writes `ENDED` and leaves deployment off. A Postinit or Launch request
@@ -280,11 +305,18 @@ the drogue, then the main at its height). Falling at or below the main's
 height (`REEF_TARGET_ALT`, 457.2 m above the saved pad) at the enable, also
 when the vehicle reached it during the check, the evaluator's next cycle
 fires the drogue and then the main at once, in that order (msg457;
-`tests/test_cold_resume_deploy.py`). Launch_Requested is set, the
-barometric descent filter starts and the estimator resumes. The estimator
+`tests/test_cold_resume_deploy.py`, through `cold_ref.c`'s own check glue and
+enable with only pressures in). Launch_Requested is set, the
+barometric descent filter starts and the estimator resumes. Rising, the
+filter predicts free fall in Coast with the drag as the input's error, not
+the IMU's |a| - g (in coast the accelerometer reads only the drag, so that
+would be off by twice the drag); from Apogee on it takes the IMU as in any
+descent (`tests/test_cold_coast_replay.py`, the real estimator). The FC
+reports `cold resume; flight mode` (not `ignition`). The estimator
 waits for a full fresh state history before the FSM acts. The 30 s backup
-drogue timer never runs after a cold boot (no launch time base). The flight
-writes no new record; Landed ends it.
+drogue timer never runs after a cold boot (no launch time base), also after
+a watchdog restart of that flight (`g_fc_cold_resumed` is checkpointed with
+the evaluation). The flight writes no new record; Landed ends it.
 
 ### Margins
 
@@ -308,6 +340,14 @@ writes no new record; Landed ends it.
 The path D margins were the same or larger for 4 and 5 windows except the
 rest-like-IMU gust (none passed to 60 m/s) and the HVAC ramp (1000 Pa).
 
+Barometer timing (review 2026-12-26): every case and the gust sweep were
+re-run with a 38, 41.7 and 44 ms period, one lost sample per window (and one
+in 10 or 5), 4 ms jitter, and 44 ms with drops and jitter together. No pad
+margin changed (the HVAC ramp with drift +80 passed at 1000 Pa only at
+exactly 40 ms; with the other timings never), and every flight case still
+enables at 3.3-3.4 s. With the old 25-sample count a 41.7 ms period or one
+lost sample in 30 gave up on a real descent (a mutant in the test).
+
 `tests/test_cold_boot_rule.py` runs each case (three noise seeds) and a gust
 sweep (10-50 m/s, 1-8 s ramps, both signs, -80 to +120 m of drift), before
 and after the tightenings, plus a fail-first mutant for every gate.
@@ -330,11 +370,37 @@ and after the tightenings, plus a fail-first mutant for every gate.
   afterwards is safe only by the rule (still, under 30 m, 30 s): it gives up
   and ends the record (`tests/test_cold_ref.py`, H1).
 
+### What the station sees
+
+One ordered (critical) message each, sent by the telemetry task, so the
+periodic traffic does not change (no BOARD_HEALTH field):
+
+- at boot: `launch record at boot: none | ended | LAUNCHED` with the flags
+  (`time`/`NO-TIME`, `baro`/`NO-BARO`, `gps`, `pad`) when `LAUNCHED`;
+- per write: `launch record written:` and the flags, with the reason when
+  this flight cannot be cold-resumed (`no locked network time` or `no pad
+  pressure`);
+- per end: `launch record ended:` `landed`, `Postinit`, `cold-boot check gave
+  up` or `Stop or reset`;
+- `launch record not written (store refused)` after the tenth failed try.
+
+### Bench checks
+
+Still to be measured on hardware:
+
+- the store write's stall, normal and compacting (row 800/810);
+- the store task's stack: `g_cold_ref_stack_free_min` after a run with a
+  compaction (expect about 3.7 KB left of 6 KB);
+- time to a locked network time after a cold boot: it must lock well within
+  the 30 s check (no time, no enable);
+- the barometer's real output period (the rule counts 20 samples per 1 s).
+
 ### Diagnostics
 
 `g_cold_ref_state` (stored state), `g_cold_ref_check` (`COLD_BOOT_*` of this
 boot), `g_cold_ref_why` (`COLD_WHY_*` of the last window pair),
-`g_cold_ref_writes`, `g_cold_ref_errors`, `g_fc_cold_resumed`.
+`g_cold_ref_writes`, `g_cold_ref_errors`, `g_fc_cold_resumed`,
+`g_cold_ref_stack_free_min`.
 
 ## Power loss during a store write
 

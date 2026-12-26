@@ -188,6 +188,20 @@ class ColdBootRuleTests(unittest.TestCase):
                 with self.subTest(v=v, imu=imu):
                     self.assertEqual(run(self.exe, f'kind=linear v=-{v} h0=300 imu={imu}')[0], 'GIVE_UP')
 
+    def test_barometer_timing_never_blocks_a_flight(self):
+        # Review 2026-12-26: a slow ODR (38-44 ms, i.e. 23-26 Hz), a dropped
+        # sample per window or more, and jitter must not cost a real enable
+        # (COLD_BOOT_N is 20 of 25), nor change any pad case.
+        timings = ['bper=38', 'bper=41.7', 'bper=44', 'drop=25', 'drop=10', 'drop=5',
+                   'jit=4', 'bper=44 drop=10 jit=4']
+        for timing in timings:
+            for name, (args, expected) in FLIGHT.items():
+                with self.subTest(timing=timing, case=name):
+                    self.assertEqual(run(self.exe, f'{args} {timing}')[0], expected)
+            for name, args in NEVER.items():
+                with self.subTest(timing=timing, never=name):
+                    self.assertEqual(run(self.exe, f'{args} {timing}')[0], 'GIVE_UP')
+
     def test_gust_sweep_margins(self):
         gust_sweep_check(self, self.exe)
 
@@ -266,6 +280,13 @@ MUTANTS = [
      'return true;', None),
     ('IMU not required', 'if (!a->imu || !b->imu) return COLD_BOOT_PENDING;',
      '', 'kind=linear v=-16 dur=3 h0=500 imu=none'),
+    ('path D without the 25 % agreement', '  if (!(loss - expected <= COLD_BOOT_D_AGREE * expected &&\n        expected - loss <= COLD_BOOT_D_AGREE * expected)) return false;',
+     '  (void)expected;', 'kind=jumps v=-16 amp=10 h0=600 imu=still'),
+    ('GPS veto radius 20 m', 'if (!(pad_distance2(r, g) <= COLD_BOOT_VETO_PAD_M * COLD_BOOT_VETO_PAD_M)) return false;',
+     'if (!(pad_distance2(r, g) <= 20.0f * 20.0f)) return false;',
+     'kind=gust u=30 ramp=3 weather=80 imu=handled gps=1 gpsh=100'),
+    ('25 samples per window', '#include "cold_boot_rule.h"', '#include "cold_boot_rule.h"\n#undef COLD_BOOT_N\n#define COLD_BOOT_N 25U',
+     'kind=linear v=-25 h0=900 imu=swing swing=0.3 pn=5 bper=41.7', 'FAILS_FLIGHT'),
     ('no deadline', 'c->state = COLD_BOOT_GIVE_UP;\n  return c->state;', 'return COLD_BOOT_PENDING;',
      'kind=pad imu=still'),
 ]
@@ -292,10 +313,16 @@ class ColdBootMutantTests(unittest.TestCase):
         source = RULE.read_text()
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as base:
             original = build(base)
-            for name, old, new, case in MUTANTS:
+            for entry in MUTANTS:
+                name, old, new, case = entry[:4]
                 with self.subTest(mutant=name):
                     self.assertEqual(source.count(old), 1, name)
                     mutant = build(directory, source.replace(old, new))
+                    if len(entry) == 5:
+                        # This mutant blocks a real flight the original enables.
+                        self.assertNotEqual(run(original, case)[0], 'GIVE_UP', name)
+                        self.assertEqual(run(mutant, case)[0], 'GIVE_UP', name)
+                        continue
                     if case is None:
                         # The veto's speed term: without it a fix lagging in
                         # boost from the pad holds the enable back a second.

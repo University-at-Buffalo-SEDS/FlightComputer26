@@ -61,7 +61,9 @@ class LaunchPathFrozenTests(unittest.TestCase):
         source = (ROOT / 'Core/Src/estimator_thread.c').read_text()
         uses = [line.strip() for line in source.splitlines() if 'g_fc_cold_resumed' in line]
         self.assertEqual(uses, [
+            'FC_RESUME_REGION(g_fc_cold_resumed),',  # kept across a watchdog restart
             'if (g_fc_cold_resumed && cold_history < STATE_HISTORY) {',
+            'return g_fc_cold_resumed && current() < Apogee;',  # cold_coast(): no IMU input
             'if (g_fc_cold_resumed) return;',
             'g_fc_cold_resumed = 0U; /* the next flight is a station Launch\'s */',
         ])
