@@ -123,17 +123,26 @@ cold start the IWDG is not running) nothing ended that: the FC was dead.
   another store word (so the word is not served from the flash read buffer),
   clears `ECCC`/`ECCD` (a new error is recorded only while both are clear),
   then reads the word. `NMI_Handler` first asks `storage_ecc_fault()`: a
-  double error that the flash reports at the store word being read
-  (`FLASH_ECCDETR`: bank 2 user area, `ADDR_ECC` = that 128-bit word, as in
-  `HAL_FLASHEx_GetEccInfo`) is cleared and the handler returns. The word then
-  reads as zero, so LaunchCore sees damage: a torn record or an uncommitted
-  bank is repaired as above, other damage is refused. A double error at any
-  other address during the read (a code fetch) is not store damage: it takes
-  the normal NMI path below. The reader waits a bounded time for the NMI; a
-  store double error it did not see taken is counted by the reader, and if its
-  NMI still arrives later it is recognised once (`store_late`) instead of being
-  taken as foreign. Every H5 NMI source is a flag that stays set, so a foreign
-  NMI recognised that way by mistake comes again at once.
+  double error in user flash (`FLASH_ECCDETR` without the OTP, OBK, system or
+  high-cycle data area bits) while a store word is read is cleared and the
+  handler returns. The word then reads as zero, so LaunchCore sees damage: a
+  torn record or an uncommitted bank is repaired as above, other damage is
+  refused. The reported address is not required to match: if the silicon
+  reported `ADDR_ECC` in another format than expected (bank 2 word index, as
+  in `HAL_FLASHEx_GetEccInfo`), requiring it would turn a store fault into a
+  reset loop at a cold start, or a 16 s IWDG loop after an in-flight reset
+  that loses the resume. A double error at another address during the read
+  (a code fetch in the window) is counted in `g_store_ecc_addr_mismatch` and
+  also read as store damage; a lasting double error in code flash loops
+  whatever the handler does, so this choice can only rescue the store case. A
+  double error outside user flash, or one outside a store read, takes the
+  normal NMI path below. The reader waits a bounded time for the NMI; a store
+  double error it did not see taken is counted by the reader, and if its NMI
+  arrives before the next store read it is recognised once (`store_late`)
+  instead of being taken as foreign. The next store read clears that flag, so
+  a late NMI that never came cannot swallow a later foreign NMI (clock
+  security, SRAM ECC) in flight. Every H5 NMI source is a flag that stays set,
+  so a foreign NMI recognised by mistake comes again at once.
 - An erased-looking word that the ECC corrected (one programmed bit,
   `FLASH_ECCCORR.ECCC` at that store word's address) cannot be programmed
   either; it also reads as zero, so the repair removes it instead of the next
@@ -157,8 +166,9 @@ cold start the IWDG is not running) nothing ended that: the FC was dead.
   confirmed may count as a failed trial boot of that image.
 - Diagnostics: `g_store_ecc_faults` counts words read as damaged (every read
   of one counts), `g_store_ecc_detection` holds `FLASH_ECCDETR` of the last
-  store double error, `g_store_ecc_foreign` counts double errors at another
-  address that the reader cleared after its wait.
+  double error taken as store damage, `g_store_ecc_addr_mismatch` counts those
+  reported at another address than the word read, `g_store_ecc_foreign` counts
+  double errors outside user flash that the reader cleared after its wait.
 
 A store read is slower than before: each 16-byte word is an uncached flash
 read plus a second one and a few flash register accesses. The store is read at
@@ -173,21 +183,31 @@ the FC writes the store in flight.
 `tests/test_store_flash_ecc.py` compiles this driver, the production
 `NMI_Handler` and the store boot over a model of the H5 flash ECC (flags that
 record only while clear, a one-word read buffer, an NMI taken at once, later
-or never, interrupts that set `ECCC` for code words, code-word errors during a
-store read, an IWDG whose setup timed out). It does not prove the real H5 timing,
+or never or after the reader's wait, interrupts that set `ECCC` for code words,
+system-flash errors during a store read, store errors reported at an address in
+another format, an IWDG whose setup timed out). Its address model uses the same
+formula as the code, so it cannot show the real `ADDR_ECC` format. It does not prove the real H5 timing,
 register semantics or the MPU/ICACHE bypass; the bench checks below do.
 
 - [ ] Bench, no gas, no igniter: remove all power (also USB and the debug
   probe) within the first second after power-up, 100 times at varied moments.
   After each, the FC must come up, answer on CAN and accept a FLIGHT_COMMAND.
-- [ ] Bench, debugger attached, no gas, no igniter: start a store write and
-  cut power during it (or interrupt a quadword program with a reset from the
-  debugger) until a boot shows `g_store_ecc_faults` above 0. The FC must
-  finish booting, `controls_ready` must be 1 after the repair, and
-  `g_store_ecc_detection` must show `ECCD`, `BK_ECC` and an `ADDR_ECC` that
-  is the damaged store word's index in bank 2. The code relies on that address
-  format: if it were different, a store double error would take the foreign
-  NMI path (reset) and the FC would reset at every start.
+- [ ] MUST PASS BEFORE FLIGHT. Bench, debugger attached, no gas, no igniter:
+  start a store write and cut power during it (or interrupt a quadword program
+  with a reset from the debugger) until a boot shows `g_store_ecc_faults`
+  above 0. The FC must finish booting, `controls_ready` must be 1 after the
+  repair, `g_store_ecc_detection` must show `ECCD`, `BK_ECC` and an
+  `ADDR_ECC` that is the damaged store word's index in bank 2 (an address
+  inside the store), and `g_store_ecc_addr_mismatch` must be 0. The store
+  repair does not depend on that format, but the correction check (`ECCC`)
+  does, and a mismatch means the address handling must be fixed.
+- [ ] MUST PASS BEFORE FLIGHT. Bench, debugger, no gas, no igniter: read
+  `IWDG->SR` at the first instruction of `main` after a cold power-up (all
+  power removed for 10 s): `ONF` must be 0. Then force the IWDG setup timeout
+  (debugger: hold the config wait in `board_watchdog_start` past 100 ms, so
+  `g_watchdog_config_error` is 1): `ONF` must be 1, and an NMI forced then
+  (set `SCB->ICSR.NMIPENDSET`) must end in an IWDG reset (`RCC_RSR.IWDGRSTF`
+  on the next boot), not a software reset.
 - [ ] Bench: with the debugger, read a store word twice in a row and check that
   a damaged word reads as zero both times (MPU non-cacheable store, ICACHE on).
 - [ ] Bench: measure the boot time from reset to the first CAN frame before

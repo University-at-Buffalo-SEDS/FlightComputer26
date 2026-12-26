@@ -31,16 +31,21 @@ static void sector(uint32_t a,uint32_t *bank,uint32_t *number){if(a>=FLASH_BASE+
  * The store is non-cacheable (MPU_Config), so every read reaches the flash.
  * Flags: ECCC/ECCD record a new error only while clear, and a quadword still
  * in the flash read buffer is not checked again, so each read first reads
- * another store quadword, then clears both flags, with interrupts off. Only an
- * error the flash reports at the store word being read counts. */
+ * another store quadword, then clears both flags, with interrupts off. A
+ * correction counts only at the store word being read. A double error in user
+ * flash during the read counts wherever the flash says it is: a wrong address
+ * format must not turn a store fault into a reset loop, and a lasting double
+ * error in code flash loops whatever this handler does. */
 volatile uint32_t g_store_ecc_faults __attribute__((used));    /* quadwords read as damaged */
 volatile uint32_t g_store_ecc_detection __attribute__((used)); /* FLASH_ECCDETR of the last store double error */
-volatile uint32_t g_store_ecc_foreign __attribute__((used));   /* errors in another word during a store read */
+volatile uint32_t g_store_ecc_foreign __attribute__((used));   /* double errors outside user flash during a store read */
+volatile uint32_t g_store_ecc_addr_mismatch __attribute__((used)); /* store double errors reported at another address */
 static volatile uint8_t store_read;
 static volatile uint32_t store_late; /* a counted store double error whose NMI has not come */
 static volatile uint32_t store_addr; /* the store quadword being read */
 static volatile bool store_ecc;
-#define STORE_ECC_AREA (FLASH_ECCR_OBK_ECC | FLASH_ECCR_DATA_ECC | FLASH_ECCR_BK_ECC | FLASH_ECCR_SYSF_ECC | FLASH_ECCR_OTP_ECC)
+#define STORE_ECC_OTHER_AREA (FLASH_ECCR_OBK_ECC | FLASH_ECCR_DATA_ECC | FLASH_ECCR_SYSF_ECC | FLASH_ECCR_OTP_ECC)
+#define STORE_ECC_AREA (STORE_ECC_OTHER_AREA | FLASH_ECCR_BK_ECC)
 static uint32_t flash_load32(uint32_t a) { return *(const volatile uint32_t *)(uintptr_t)a; }
 /* ECCCORR/ECCDETR name the failing 128-bit word: bank 2 user area (BK_ECC
  * only) and ADDR_ECC = word index in the bank (as HAL_FLASHEx_GetEccInfo). */
@@ -49,9 +54,18 @@ static bool ecc_at(uint32_t reg, uint32_t a)
     return (reg & STORE_ECC_AREA) == FLASH_ECCR_BK_ECC &&
         FLASH_BASE + FLASH_BANK_SIZE + ((reg & FLASH_ECCR_ADDR_ECC) << 4) == a;
 }
-/* Called first by NMI_Handler. True only for a double error in the store word
- * being read, or for the late NMI of one the reader already counted. Anything
- * else (a code fetch in another word) stays a foreign NMI. */
+/* A double error in user flash while a store word is read: the store word is
+ * damaged. The address is only checked to count a mismatch. */
+static void store_double(uint32_t detection)
+{
+    g_store_ecc_detection = detection;
+    if (!ecc_at(detection, store_addr)) ++g_store_ecc_addr_mismatch;
+    store_ecc = true;
+}
+/* Called first by NMI_Handler. True for a double error in user flash during a
+ * store read, or for the late NMI of one the reader already counted. Anything
+ * else (OTP, OBK, system or high-cycle data flash, or no store read) stays a
+ * foreign NMI. */
 bool storage_ecc_fault(void)
 {
     const uint32_t detection = FLASH->ECCDETR;
@@ -60,29 +74,30 @@ bool storage_ecc_fault(void)
         store_late = 0U;
         return true;
     }
-    if (store_read == 0U || !ecc_at(detection, store_addr)) return false;
+    if (store_read == 0U || (detection & STORE_ECC_OTHER_AREA) != 0U) return false;
     FLASH->ECCDETR = FLASH_ECCR_ECCD; /* write 1 to clear */
-    g_store_ecc_detection = detection;
-    store_ecc = true;
+    store_double(detection);
     return true;
 }
 /* The NMI follows the load within a few cycles. Wait for it, bounded. A store
  * double error the NMI did not take in time is counted here, and its NMI, if
- * it still comes, is recognised (store_late). A foreign one is cleared so the
- * flags can record the next error; its NMI takes the foreign path. */
+ * it comes before the next store read, is recognised (store_late). Any other
+ * one is cleared so the flags can record the next error; its NMI takes the
+ * foreign path. */
 static void ecc_settle(void)
 {
     for (unsigned i = 0U; i < 64U && (FLASH->ECCDETR & FLASH_ECCR_ECCD) != 0U; ++i) __NOP();
     const uint32_t detection = FLASH->ECCDETR;
     if ((detection & FLASH_ECCR_ECCD) == 0U) return;
     FLASH->ECCDETR = FLASH_ECCR_ECCD;
-    if (ecc_at(detection, store_addr)) { g_store_ecc_detection = detection; store_ecc = true; store_late = 1U; }
+    if ((detection & STORE_ECC_OTHER_AREA) == 0U) { store_double(detection); store_late = 1U; }
     else ++g_store_ecc_foreign;
 }
 static void store_quad(uint32_t a, uint32_t word[4])
 {
     const uint32_t masked = __get_PRIMASK();
     __disable_irq();
+    store_late = 0U; /* a late NMI that never came does not swallow a later one */
     store_addr = a ^ 16U; /* another store quadword into the read buffer */
     store_read = 1U;
     (void)flash_load32(store_addr);

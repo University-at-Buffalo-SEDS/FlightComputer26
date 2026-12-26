@@ -82,15 +82,16 @@ MODEL = r'''
 static struct { uint32_t corr, detr; } regs;
 uint8_t model_cells[STORE_SIZE], model_kind[STORE_SIZE / 16u];
 int model_nmi_mode; /* 0 at the load, 1 at the next barrier or load, 2 three register reads or loads later, 3 never,
-                      4 eighty accesses later (after the reader stopped waiting) */
-int model_foreign;  /* 1: a code fetch in another flash word fails (ECCD) during a store read; 2: one is corrected (ECCC) */
+                      4 seventy accesses later (after the reader stopped waiting, before its next store read) */
+int model_foreign;  /* 1: a system-flash read fails (ECCD) during a store read; 2: a code word is corrected (ECCC);
+                       3: the flash reports store double errors at an address in another format */
 IWDG_TypeDef model_iwdg;
 unsigned model_nmis, model_irq_runs;
 jmp_buf model_end; /* longjmp value 3: blinks forever, 4: NVIC_SystemReset */
 static uint32_t buffered = UINT32_MAX, irq_off; static int pending, delay;
 void NMI_Handler(void);
 static void take_nmi(void) { pending = 0; ++model_nmis; NMI_Handler(); }
-static void raise_nmi(void) { if (model_nmi_mode == 0) take_nmi(); else if (model_nmi_mode != 3) { pending = 1; delay = model_nmi_mode == 4 ? 80 : 3; } }
+static void raise_nmi(void) { if (model_nmi_mode == 0) take_nmi(); else if (model_nmi_mode != 3) { pending = 1; delay = model_nmi_mode == 4 ? 70 : 3; } }
 /* RM0481 / HAL_FLASHEx_GetEccInfo: area bits plus the 128-bit word index in its bank. */
 static uint32_t ecc_where(uint32_t a)
 {
@@ -118,7 +119,7 @@ uint32_t model_load32(uint32_t a)
     const uint32_t q = (a - STORE_BASE) / 16u;
     ++loads;
     if (model_foreign == 1 && loads == 10 && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD)) {
-        regs.detr |= FLASH_ECCR_ECCD | ecc_where(CODE_WORD); raise_nmi();
+        regs.detr |= FLASH_ECCR_ECCD | FLASH_ECCR_SYSF_ECC | 0x10u; raise_nmi();
     }
     if (model_foreign == 2 && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD))
         regs.corr |= FLASH_ECCR_ECCC | ecc_where(CODE_WORD);
@@ -126,7 +127,11 @@ uint32_t model_load32(uint32_t a)
         buffered = q;
         const uint8_t k = model_kind[q];
         if (k && !(regs.corr & FLASH_ECCR_ECCC) && !(regs.detr & FLASH_ECCR_ECCD)) {
-            if (k == 1) { regs.detr |= FLASH_ECCR_ECCD | ecc_where(STORE_BASE + q * 16u); raise_nmi(); }
+            if (k == 1) {
+                const uint32_t at = STORE_BASE + q * 16u; /* format 3: byte offset in the bank, not word index */
+                regs.detr |= FLASH_ECCR_ECCD | (model_foreign == 3 ? FLASH_ECCR_BK_ECC | ((at - FLASH_BASE - FLASH_BANK_SIZE) & 0xFFFFu) : ecc_where(at));
+                raise_nmi();
+            }
             else regs.corr |= FLASH_ECCR_ECCC | ecc_where(STORE_BASE + q * 16u);
         }
     }
@@ -189,6 +194,7 @@ extern uint8_t model_cells[0x4000], model_kind[0x400];
 extern jmp_buf model_end; extern unsigned model_nmis, model_irq_runs; extern int model_foreign;
 /* Weak stand-ins so the same harness also links against a driver without ECC reads. */
 __attribute__((weak)) volatile uint32_t g_store_ecc_faults;
+__attribute__((weak)) volatile uint32_t g_store_ecc_addr_mismatch;
 void model_reset(int mode); void NMI_Handler(void);
 struct RccFake test_rcc; struct PwrFake test_pwr; struct TampFake test_tamp;
 void test_dsb(void) {}
@@ -223,9 +229,9 @@ int main(int argc, char **argv)
     }
     const launchcore_persist_status_t status = boot();
     const int ready = persistent_store_controls_ready();
-    printf("boot %d ready %d health %u repairs %u ecc_faults %u nmis %u irq runs %u: ", (int)status, ready,
+    printf("boot %d ready %d health %u repairs %u ecc_faults %u addr_mismatch %u nmis %u irq runs %u: ", (int)status, ready,
         (unsigned)g_persistent_store_boot_health, (unsigned)g_persistent_store_repairs, (unsigned)g_store_ecc_faults,
-        model_nmis, model_irq_runs);
+        (unsigned)g_store_ecc_addr_mismatch, model_nmis, model_irq_runs);
     if (!strcmp(expect, "refuse")) {
         assert(status == LAUNCHCORE_PERSIST_CORRUPT && !ready && g_persistent_store_boot_health == LAUNCHCORE_PERSIST_HEALTH_CORRUPT);
         assert(!memcmp(before, model_cells, sizeof before)); /* never changed */
@@ -266,18 +272,24 @@ int handler_main(void)
     if (r != 3) return 15;
     puts("NMI that is not a store ECC fault: reset while the IWDG is off, IWDG reset while it runs PASS");
 #ifdef HANDLER_ADDR
-    /* During a store read, a double error in another flash word (a code fetch) is foreign. */
+    /* During a store read, a double error outside user flash (system flash) is foreign. */
     model_iwdg.SR = 0U;
     store_read = 1U; store_addr = 0x0807C100u;
-    regs.detr = FLASH_ECCR_ECCD | ecc_where(CODE_WORD);
+    regs.detr = FLASH_ECCR_ECCD | FLASH_ECCR_SYSF_ECC | 0x10u;
     if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 16; }
-    if (r != 4) { printf("foreign double error taken as store damage\n"); return 17; }
-    regs.detr = FLASH_ECCR_ECCD | ecc_where(0x0807C110u); /* another store word: foreign too */
-    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 18; }
-    if (r != 4) return 19;
+    if (r != 4) { printf("system-flash double error taken as store damage\n"); return 17; }
     regs.detr = FLASH_ECCR_ECCD | ecc_where(0x0807C100u);
     if ((r = setjmp(model_end)) == 0) { NMI_Handler(); if (regs.detr & FLASH_ECCR_ECCD) return 20; } else return 21;
-    puts("store read: only a double error at the word being read is store damage PASS");
+#ifdef HANDLER_MISMATCH
+    /* A user-flash double error at another address: still store damage (the address
+     * format may differ on silicon), counted as a mismatch and recorded. */
+    const uint32_t before = g_store_ecc_addr_mismatch;
+    regs.detr = FLASH_ECCR_ECCD | ecc_where(CODE_WORD);
+    if ((r = setjmp(model_end)) == 0) { NMI_Handler(); if (regs.detr & FLASH_ECCR_ECCD) return 18; } else return 19;
+    if (g_store_ecc_addr_mismatch != before + 1U || g_store_ecc_detection != (FLASH_ECCR_ECCD | ecc_where(CODE_WORD))) return 26;
+#endif
+    store_read = 0U;
+    puts("store read: user-flash double errors are store damage, others foreign PASS");
 #endif
 #ifdef HANDLER_LATE
     /* The NMI of a store double error the reader already counted (bounded wait ran out). */
@@ -286,6 +298,15 @@ int handler_main(void)
     if ((r = setjmp(model_end)) == 0) { NMI_Handler(); return 24; }
     if (r != 4) return 25;
     puts("late NMI of a counted store error recognised once PASS");
+    /* store_late expires: a late NMI that never came does not swallow a foreign NMI after the next store read. */
+    {
+        uint32_t w[4];
+        store_late = 1U; regs.detr = 0U; regs.corr = 0U;
+        store_quad(0x0807C000u, w);
+        if ((r = setjmp(model_end)) == 0) { NMI_Handler(); printf("foreign NMI swallowed by a stale late flag\n"); return 27; }
+        if (r != 4) return 28;
+    }
+    puts("a stale late flag expires at the next store read PASS");
 #endif
     return 0;
 }
@@ -304,6 +325,8 @@ def driver_source():
     text = re.sub(r'FLASH->(ECCDETR|ECCCORR)', r'model_read_\1()', text)
     if 'store_late' in text:
         text = '#define HANDLER_LATE 1\n' + text
+    if 'g_store_ecc_addr_mismatch' in text:
+        text = '#define HANDLER_MISMATCH 1\n' + text
     if 'store_addr' in text:
         text = '#define HANDLER_ADDR 1\n' + text
     handler = (ROOT / 'Core/Src/stm32h5xx_it.c').read_text()
@@ -343,7 +366,7 @@ class StoreFlashEccTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.tmp.cleanup()
 
-    def run_case(self, name, mode, damage, expect):
+    def run_case(self, name, mode, damage, expect, foreign=0):
         if mode == 'healthy':  # bank 0 with BRGE=5 and UGLW=1, nothing torn
             image = bytearray(store_image('torn_append'))
             image[96:112] = b'\xff' * 16
@@ -359,12 +382,15 @@ class StoreFlashEccTests(unittest.TestCase):
         d = Path(self.tmp.name)
         (d / 'image.bin').write_bytes(image)
         (d / 'kinds.bin').write_bytes(kinds)
+        out = {}
         for nmi in (0, 1, 2, 3, 4):
             with self.subTest(case=name, nmi_timing=nmi):
-                result = subprocess.run([str(self.exe), expect, str(d / 'image.bin'), str(d / 'kinds.bin'), str(nmi)],
-                                        capture_output=True, text=True, timeout=120)
+                result = subprocess.run([str(self.exe), expect, str(d / 'image.bin'), str(d / 'kinds.bin'), str(nmi),
+                                         str(foreign)], capture_output=True, text=True, timeout=120)
                 print(f'{name} (NMI timing {nmi}): {result.stdout.strip()}')
+                out[nmi] = result.stdout
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return out
 
     def test_torn_record_with_ecc_double_error(self):
         # The quadword of the next record that the power loss cut off fails the ECC check.
@@ -390,7 +416,7 @@ class StoreFlashEccTests(unittest.TestCase):
         d = Path(self.tmp.name)
         (d / 'healthy.bin').write_bytes(image)
         (d / 'clean.bin').write_bytes(bytes(len(image) // 16))
-        # A code word fails during a store read: the foreign NMI path (reset, IWDG off), never store damage.
+        # System flash fails during a store read: the foreign NMI path (reset, IWDG off), never store damage.
         result = subprocess.run([str(self.exe), 'keep', str(d / 'healthy.bin'), str(d / 'clean.bin'), '0', '1'],
                                 capture_output=True, text=True, timeout=120)
         print('foreign double error during a store read:', result.stdout.strip())
@@ -401,6 +427,17 @@ class StoreFlashEccTests(unittest.TestCase):
         print('foreign corrections during store reads:', result.stdout.strip())
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn('ecc_faults 0 ', result.stdout)
+
+    def test_store_double_error_reported_at_another_address(self):
+        # If the silicon reports ADDR_ECC in another format, a store double error still
+        # reads as damage (no reset loop), and the mismatch is counted.
+        for name, mode, damage, expect in (('torn append', 'torn_append', [(96, DOUBLE)], 'keep'),
+                                           ('interrupted provisioning', 'interrupted_provisioning', [(0, DOUBLE)], 'virgin'),
+                                           ('interrupted compaction', 'interrupted_compaction', [(BANK, DOUBLE)], 'keep'),
+                                           ('committed data', 'healthy', [(32, DOUBLE)], 'refuse')):
+            out = self.run_case(f'{name}, ECC double error at an unexpected ADDR_ECC', mode, damage, expect, foreign=3)
+            for timing, text in out.items():
+                self.assertNotIn('addr_mismatch 0 ', text, (name, timing))
 
     def test_other_nmi_resets_before_the_watchdog(self):
         result = subprocess.run([str(self.handler)], capture_output=True, text=True, timeout=60)
