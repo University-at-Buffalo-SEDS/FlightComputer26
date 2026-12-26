@@ -21,7 +21,7 @@ if(NOT DEFINED SEDS_DEPS_DIR)
     set(SEDS_DEPS_DIR "${CMAKE_SOURCE_DIR}/.deps" CACHE PATH
         "Persistent cache of fetched dependency sources (SEDSnet, LaunchCore)")
 endif()
-set(_launchcore_tag 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4)
+set(_launchcore_tag 3d24b6c6e676ea62d7245bd83a6cf43352b305e4)
 set(_launchcore_cache "${SEDS_DEPS_DIR}/launchcore-${_launchcore_tag}")
 if(NOT FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE AND EXISTS "${_launchcore_cache}/cmake/launchcore_stm32.cmake")
     set(FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE "${_launchcore_cache}")
@@ -29,7 +29,7 @@ endif()
 FetchContent_Declare(
     sedslaunchcore
     GIT_REPOSITORY https://github.com/University-at-Buffalo-SEDS/SEDSLaunchCore.git
-    GIT_TAG 863a26a8e2e8d32c2f369a97cd0a16bdaf6909f4
+    GIT_TAG 3d24b6c6e676ea62d7245bd83a6cf43352b305e4
     SOURCE_DIR "${_launchcore_cache}"
     GIT_SHALLOW FALSE
 )

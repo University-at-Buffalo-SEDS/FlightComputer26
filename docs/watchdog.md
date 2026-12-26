@@ -183,7 +183,7 @@ runs the real module on the pinned LaunchCore store with the FC's geometry:
 the flight's writes erase on a nearly full store without the reserve and
 erase nothing after it; five scrubs after Postinit move a compaction into
 flight with the Postinit trigger alone and not with the Fill/Armed triggers;
-nothing runs after Launch. Release application with it: 456,232 B of 465,920
+nothing runs after Launch. Release application with it: 456,736 B of 465,920
 (bootloader unchanged).
 
 ## Power loss during a store write

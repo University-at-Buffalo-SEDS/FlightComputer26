@@ -1,7 +1,7 @@
 # LaunchCore 3.0 security model
 
 FlightComputer26 runs the SEDS LaunchCore 3.0 security model (LaunchCore 4.1.0
-plus the store reserve, `863a26a` on LaunchCore's `launchcore-persist-reserve`
+plus the store reserve, `3d24b6c` on LaunchCore's `launchcore-persist-reserve`
 branch until it is released as 4.2.0, pinned in
 `cmake/launchcore_stm32.cmake`): the bootloader checks an Ed25519 signature on
 every application image it installs or boots, and trusts only the team signing
