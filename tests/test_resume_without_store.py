@@ -180,6 +180,7 @@ static void propel_kalman_state(fu32 c) { (void)c; sm.idx = (sm.idx + 1) & STATE
 #undef g_fc_watchdog_resumed
 #undef g_fc_watchdog_resume_rejected
 static uint32_t g_fc_watchdog_resumed, g_fc_watchdog_resume_rejected, g_fc_watchdog_resume_check;
+static volatile uint32_t g_fc_cold_resumed, g_fc_cold_main_now;
 static resume_check resume;
 static unsigned discards;
 static void fc_watchdog_discard_flight(void) { ++discards; }
@@ -334,7 +335,7 @@ def build_fsm(out):
         .replace('\nbool fc_watchdog_resume_poll', '\nstatic bool fc_watchdog_resume_poll')
     glue = glue.replace('static static', 'static')
     evaluate = v.extract(evaluation, 'void evaluate_rocket_state(').replace('#if BOARD_WATCHDOG_ENABLE', '#if 1')
-    assert evaluate.count('#if 1') == 2
+    assert evaluate.count('#if 1') == 1  # the resume hold (publish: is unconditional)
     src = stub + '#include "resume_check.h"\n' + owner_pulse + '\n' + pyro + '\n' + fsm + \
         FSM_MAIN.replace('/*ACTUAL_RESUME_GLUE*/', glue).replace('/*ACTUAL_EVALUATE*/', evaluate) \
         .replace('/*ACTUAL_JOURNAL_REPLAY*/', replay)

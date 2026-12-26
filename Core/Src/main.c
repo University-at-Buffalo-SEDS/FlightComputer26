@@ -21,6 +21,7 @@
 /* USER CODE END Header */
 /* Includes ------------------------------------------------------------------*/
 #include "app_threadx.h"
+#include "cold_ref.h"
 #include "main.h"
 #include "persistent_store.h"
 #include "board_watchdog.h"
@@ -186,6 +187,7 @@ int main(void)
   flight_buzzer_restore();
 #endif
   flight_state_cache_restore();
+  cold_ref_boot_read(); /* the launch record (cold_ref.h) */
 
   co2_low();
   reef_low();
@@ -204,6 +206,7 @@ int main(void)
 
   board_watchdog_start();
   fc_watchdog_recovery_boot(g_watchdog_reset_flags);
+  cold_ref_boot_arm(g_watchdog_reset_flags); /* a cold boot in the air? */
   MX_ThreadX_Init();
 
   /* We should never get here as control is now taken by the scheduler */

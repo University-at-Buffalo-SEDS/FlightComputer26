@@ -71,6 +71,15 @@ void estimator_thread_entry(ULONG);
 UINT create_estimator_thread(TX_BYTE_POOL *);
 
 
+/* ------ Launch-record store task (cold_ref.c) ------ */
+
+/* Below the application group: its store writes (a launch record about
+ * 0.1 s after a station Launch's admission, ENDED at Landed, Postinit or a
+ * cold boot's give-up) never preempt acquisition or evaluation. */
+#define COLD_REF_PRIORITY 6
+#define COLD_REF_STACK_BYTES 2048U
+
+
 /* ------ Sensor thread (sensor_thread.c, sensor_dma.c) ------ */
 
 #define SENSOR_INPUT 0

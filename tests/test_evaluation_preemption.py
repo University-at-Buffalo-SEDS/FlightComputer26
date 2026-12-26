@@ -113,8 +113,12 @@ class EvaluationPreemption(unittest.TestCase):
         for path in list((ROOT / 'Core/Src').glob('*.c')) + [ROOT / 'FileX/App/app_filex.c']:
             text = path.read_text()
             creates += [path.name for _ in re.finditer(r'\btx_thread_create\(', text)]
-        self.assertEqual(sorted(creates), ['app_filex.c', 'control_thread.c', 'estimator_thread.c',
-                                           'sensor_thread.c', 'telemetry.c'])
+        self.assertEqual(sorted(creates), ['app_filex.c', 'cold_ref.c', 'control_thread.c',
+                                           'estimator_thread.c', 'sensor_thread.c', 'telemetry.c'])
+        # The launch-record store task sits below the group (cold_ref.c).
+        self.assertEqual(macro(tasks, 'COLD_REF_PRIORITY'), 6)
+        self.assertIn('COLD_REF_PRIORITY, COLD_REF_PRIORITY',
+                      (ROOT / 'Core/Src/cold_ref.c').read_text())
         filex = (ROOT / 'FileX/App/app_filex.c').read_text()
         self.assertIn('FX_APP_THREAD_PRIO, FX_APP_PREEMPTION_THRESHOLD', filex)
         self.assertEqual(macro(filex, 'FX_APP_THREAD_PRIO'), 5)

@@ -23,6 +23,8 @@
 #include "ground_test.h"
 #include "thread_comm.h"
 #include "baro_reference.h"
+#include "cold_ref.h"
+#include <math.h>
 #include <string.h>
 
 #define id "DI "
@@ -304,6 +306,21 @@ static inline void to_relative_coords(kf_gps *buf)
   buf->lat = fabsf(buf->lat - rfboard.rail.lat);
 #endif
 }
+
+/* The newest GPS position: the pad, until Launch (cold_ref.h). */
+bool fc_gps_rail(float *lat, float *lon)
+{
+#ifdef GPS_AVAILABLE
+  if (!(load(&g_conf, Acq) & option(GPS_Available)) || g_gps_fix_ms == 0U) return false;
+  *lat = rfboard.rail.lat;
+  *lon = rfboard.rail.lon;
+  return !(*lat == 0.0f && *lon == 0.0f);
+#else
+  (void)lat; (void)lon;
+  return false;
+#endif
+}
+
 
 static inline void
 watch_for_gps_packets(fu32 conf, fu32 *acc, fu32 *ctr)
@@ -995,6 +1012,13 @@ static inline void data_streaming_mode(void)
     }
     fc_monitor_bench_sample(fresh_gyro, fresh_accel, fresh_baro);
     watch_for_gps_packets(conf, &acc_gps, &ctr_gps);
+    /* A cold boot's airborne check (cold_ref.h): live samples only. */
+    if (cold_ref_check_pending())
+    {
+      cold_ref_check_gps(g_gps_fix_ms, meas.gps.sea, meas.gps.lat, meas.gps.lon);
+      cold_ref_check_step(fresh_accel ? &meas.accl.x : NULL,
+                          fresh_baro ? meas.baro.prs : NAN);
+    }
 
     dma_wait_for_samples(DMA_SENSOR_MASKS);
 

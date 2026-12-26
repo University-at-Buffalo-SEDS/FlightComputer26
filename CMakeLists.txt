@@ -90,6 +90,9 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     ${CMAKE_SOURCE_DIR}/Core/Src/sensor_plausibility.c
     ${CMAKE_SOURCE_DIR}/Core/Src/deploy_backup.c
     ${CMAKE_SOURCE_DIR}/Core/Src/resume_check.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/cold_boot_rule.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/cold_ref_record.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/cold_ref.c
     ${CMAKE_SOURCE_DIR}/Core/Src/fc_recovery_owner.c
     ${CMAKE_SOURCE_DIR}/Core/Src/deployment_pulse.c
     ${CMAKE_SOURCE_DIR}/Core/Src/can_bus.c

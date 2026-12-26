@@ -75,6 +75,14 @@ static struct baro_config baro_conf = {
     .rezero = 1,
 };
 
+/* A cold boot resumed in flight (cold_ref.c): the barometer keeps the pad
+ * reference its launch record restored, through any sensor re-init, as a
+ * station Launch keeps it (enter_launch). */
+void control_keep_baro_reference(void)
+{
+  baro_conf.rezero = 0;
+}
+
 
 #if BOARD_WATCHDOG_ENABLE
 const fc_resume_region fc_resume_recovery[] = {

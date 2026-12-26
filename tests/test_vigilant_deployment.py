@@ -51,6 +51,7 @@ typedef int16_t fi16; typedef int32_t fi32;
 #define MAX_METRIC_REPORT_SIZE 96
 #define id "EV "
 #define sweetbench_start(...) ((void)0)
+static volatile uint32_t g_fc_cold_resumed, g_fc_cold_main_now; /* cold_ref.h: no cold resume here */
 #define fc_sd_capture_event(e, r) ((void)0)
 #define BOARD_WATCHDOG_ENABLE 0
 /*ACTUAL_ENUM*/

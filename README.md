@@ -169,6 +169,8 @@ the live sensors; a refused resume gets no automatic pyro at all, the backup
 drogue timer included (decision 2026-12-26; the independent backup altimeter
 and the operator's Deploy cover it). The resume check's airframe envelope
 (420 m/s, 9 km) must be revisited before a higher-performance vehicle flies.
+A power loss in flight can turn automatic deployment back on only by the
+barometric rule in docs/watchdog.md, "Cold boot in the air".
 
 ## SEDSnet build configuration
 

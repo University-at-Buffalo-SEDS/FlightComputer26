@@ -47,6 +47,7 @@ static rud_state rud;
 static plaus_state plaus;
 static backup_dr dr;
 static volatile uint8_t g_fc_sensor_fallback;
+static volatile uint32_t g_fc_cold_resumed, g_fc_cold_main_now;
 static uint32_t last_imu_ms, last_baro_ms, last_step_ms, est_run;
 static float dt;
 static fu8 accum;

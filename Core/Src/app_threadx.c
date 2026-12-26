@@ -20,6 +20,7 @@
 
 /* Includes ------------------------------------------------------------------*/
 #include "app_threadx.h"
+#include "cold_ref.h"
 #include "persistent_store.h"
 
 /* Private includes ----------------------------------------------------------*/
@@ -157,6 +158,10 @@ UINT App_ThreadX_Init(VOID *memory_ptr)
   {
     startup_fault(5U);
   }
+
+  /* The launch record's writer (cold_ref.h). Without it a cold boot never
+   * resumes a flight; nothing else depends on it, so a failure is no fault. */
+  if (create_cold_ref_thread(memory_ptr) != TX_SUCCESS) ++g_cold_ref_errors;
 
 #ifdef TELEMETRY_USE_TLSF
   /* All task stacks are allocated before the scheduler starts. Restore the

@@ -35,6 +35,11 @@ bool fc_recovery_admit_new_flight(bool internal);
 bool fc_recovery_flight_is_admitted(void);
 /* Only successful, semantically validated active-flight checkpoint restore. */
 bool fc_recovery_restore_admitted_flight(void);
+/* A cold boot in the air passed cold_boot_rule.h: admit it as the flight its
+ * launch record describes. Any explicit hold (Stop, commissioning, monitor,
+ * reset) refuses it, a damaged-store marker included; the store's readiness
+ * alone does not. Caller holds the IRQ mask. */
+bool fc_recovery_admit_cold_resume(void);
 void fc_recovery_request_eval_stop(void);
 /* Operator Kalman stop: quiesce the evaluator of a flight no station Launch
  * admitted, with no reset and no epoch change; false when refused (an

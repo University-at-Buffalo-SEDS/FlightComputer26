@@ -201,6 +201,19 @@ bool fc_recovery_restore_admitted_flight(void)
     return valid;
 }
 
+bool fc_recovery_admit_cold_resume(void)
+{
+    const uint32_t mask = __get_PRIMASK(); __disable_irq();
+    const bool valid = !owner.admitted_flight && !owner.new_flight && !owner.legacy_stop &&
+        !reset_active() && owner.phase != RESET_FAILED && !explicit_hold();
+    if (valid) {
+        fc_recovery_ota_reset_retire_locked();
+        owner.admitted_flight = true;
+    }
+    __set_PRIMASK(mask);
+    return valid;
+}
+
 bool fc_recovery_request_sensor_restart(void)
 {
     const uint32_t mask = __get_PRIMASK(); __disable_irq();

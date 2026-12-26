@@ -1,0 +1,237 @@
+/* The real cold_ref.c (record writer, boot arm, check glue, enable) on the
+ * host, one boot per process, the store kept in a file across boots
+ * (tests/test_cold_ref.py). Usage: glue <store-file> <case> [key=value...] */
+#include "glue_stub.h"
+#include "cold_ref.h"
+#include "cold_boot_rule.h"
+#include "baro_reference.h"
+#include "fc_recovery_owner.h"
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+state_vec sv[STATE_HISTORY];
+state_machine sm;
+volatile fu32 g_conf;
+volatile gps_nav g_gps_nav;
+TX_THREAD estimator_thread;
+uint32_t stub_now_ms;
+uint64_t stub_unix_ms;
+bool stub_admitted, stub_can_actuate = true, stub_admit_refuses, stub_store_fails;
+uint32_t stub_resumed;
+int stub_admit_calls, stub_descent_calls, stub_resume_calls, stub_keep_calls, stub_retire_calls,
+    stub_irq_depth;
+static const char *store_path;
+static int fail_sets; /* this many store writes fail first (-1: all) */
+static int sets;
+
+uint32_t now_ms(void) { return stub_now_ms; }
+void message(const char *text, bool important) { (void)important; fprintf(stderr, "%s\n", text); }
+void descent_initialize(fu32 conf) { (void)conf; ++stub_descent_calls; }
+void timer_update(int which) { (void)which; }
+UINT tx_thread_resume(TX_THREAD *t) { if (t == &estimator_thread) ++stub_resume_calls; return 0; }
+UINT tx_thread_sleep(ULONG ticks) { (void)ticks; return 0; }
+UINT tx_byte_allocate(TX_BYTE_POOL *pool, VOID **p, ULONG size, ULONG wait)
+{
+  (void)pool; (void)wait; *p = malloc(size); return *p ? TX_SUCCESS : TX_NO_MEMORY;
+}
+UINT tx_thread_create(TX_THREAD *t, CHAR *name, void (*entry)(ULONG), ULONG input, VOID *stack,
+                      ULONG size, UINT prio, UINT preempt, ULONG slice, UINT start)
+{
+  (void)t; (void)name; (void)entry; (void)input; (void)size; (void)preempt; (void)slice; (void)start;
+  free(stack);
+  return prio == 6U ? TX_SUCCESS : 1U;
+}
+static uint32_t primask;
+uint32_t __get_PRIMASK(void) { return primask; }
+void __disable_irq(void) { primask = 1U; ++stub_irq_depth; }
+void __set_PRIMASK(uint32_t mask) { primask = mask; }
+static int estimator_guard;
+void thread_comm_estimator_enter(void) { ++estimator_guard; }
+void thread_comm_estimator_leave(void) { --estimator_guard; }
+bool fc_watchdog_can_actuate(void) { return stub_can_actuate; }
+uint64_t telemetry_locked_unix_ms(uint32_t max_error_us)
+{
+  return max_error_us == COLD_REF_TIME_ERR_US ? stub_unix_ms : 0ULL;
+}
+
+launchcore_persist_status_t persistent_store_get(uint32_t key, void *value, size_t *value_size)
+{
+  if (key != COLD_REF_KEY) return LAUNCHCORE_PERSIST_NOT_FOUND;
+  FILE *f = fopen(store_path, "rb");
+  if (!f) return LAUNCHCORE_PERSIST_NOT_FOUND;
+  uint8_t raw[64];
+  const size_t n = fread(raw, 1, sizeof raw, f);
+  fclose(f);
+  if (n == 1U && raw[0] == 'X') return LAUNCHCORE_PERSIST_CORRUPT; /* damaged store */
+  if (n > *value_size) return LAUNCHCORE_PERSIST_IO;
+  memcpy(value, raw, n);
+  *value_size = n;
+  return LAUNCHCORE_PERSIST_OK;
+}
+
+launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value, size_t value_size)
+{
+  if (key != COLD_REF_KEY || primask) return LAUNCHCORE_PERSIST_IO; /* never under the IRQ mask */
+  ++sets;
+  if (fail_sets < 0 || sets <= fail_sets) return LAUNCHCORE_PERSIST_IO;
+  FILE *f = fopen(store_path, "wb");
+  if (!f) return LAUNCHCORE_PERSIST_IO;
+  fwrite(value, 1, value_size, f);
+  fclose(f);
+  return LAUNCHCORE_PERSIST_OK;
+}
+
+/* fc_recovery_owner.c boundaries */
+static uint32_t epoch = 7U;
+uint32_t fc_recovery_epoch(void) { return epoch; }
+bool fc_recovery_flight_is_admitted(void) { return stub_admitted; }
+bool fc_recovery_admit_cold_resume(void)
+{
+  ++stub_admit_calls;
+  if (!primask || estimator_guard != 1 || stub_admit_refuses) return false;
+  stub_admitted = true;
+  return true;
+}
+void fc_recovery_ota_reset_retire_locked(void) { ++stub_retire_calls; }
+void control_keep_baro_reference(void) { ++stub_keep_calls; }
+bool fc_gps_rail(float *lat, float *lon) { *lat = 43.0f; *lon = -78.8f; return true; }
+
+#define P0 91000.0
+static double pressure_at(double h)
+{
+  const double t_pad = 288.15 * pow(P0 / 101325.0, 0.190263);
+  return P0 * pow(1.0 - 0.0065 * h / t_pad, 5.25588);
+}
+
+static uint32_t seed = 1U;
+static double noise(void)
+{
+  seed = seed * 1103515245U + 12345U;
+  return ((double)((seed >> 8) & 0xffffU) / 65535.0 - 0.5) * 2.0;
+}
+
+/* Run the acquisition (25 Hz baro, 100 Hz accel) and the store task (10 Hz)
+ * for dur s of a profile. */
+static void fly(const char *profile, double dur, const char *postinit_at)
+{
+  const double t_postinit = postinit_at ? atof(postinit_at) : -1.0;
+  for (uint32_t ms = 0; ms <= (uint32_t)(dur * 1000.0); ms += 10U) {
+    stub_now_ms = 1000U + ms;
+    const double t = ms / 1000.0;
+    if (t_postinit >= 0.0 && t >= t_postinit) g_conf |= option(Postinit_Requested);
+    double h = 0.0, g = 1.0;
+    if (!strcmp(profile, "drogue")) h = 900.0 - 25.0 * t;
+    else if (!strcmp(profile, "low")) h = 440.0 - 25.0 * t;    /* below the main */
+    else if (!strcmp(profile, "reach")) h = 520.0 - 25.0 * t;  /* reaches it in the check */
+    else if (!strcmp(profile, "above")) h = 560.0 - 25.0 * t;  /* still above it */
+    else if (!strcmp(profile, "boost")) { h = 100.0 + 50.0 * t + 25.0 * t * t; g = 6.0; }
+    float a[3] = { (float)(0.02 * noise()), (float)(0.02 * noise()), (float)(9.80665 * g) };
+    float p = NAN;
+    if (ms % 40U == 0U) p = (float)(pressure_at(h) + 2.0 * noise());
+    if (cold_ref_check_pending()) cold_ref_check_step(a, p);
+    if (ms % 100U == 0U) cold_ref_service();
+  }
+}
+
+static void report(void)
+{
+  printf("check=%u why=%u state=%u writes=%u errors=%u flight=%u conf=%u cold=%u "
+         "admit=%d descent=%d resume=%d keep=%d retire=%d ref=%.1f zero=%.1f frozen=%.0f "
+         "admitted=%d alt=%.1f vel=%.1f mainnow=%u\n",
+         (unsigned)g_cold_ref_check, (unsigned)g_cold_ref_why, (unsigned)g_cold_ref_state,
+         (unsigned)g_cold_ref_writes, (unsigned)g_cold_ref_errors, (unsigned)sm.flight,
+         (unsigned)g_conf, (unsigned)g_fc_cold_resumed, stub_admit_calls, stub_descent_calls,
+         stub_resume_calls, stub_keep_calls, stub_retire_calls, baro_ref.ref, baro_ref.zero,
+         baro_ref.frozen, stub_admitted, sv[0].alt, sv[0].vel, (unsigned)g_fc_cold_main_now);
+  uint8_t raw[COLD_REF_SIZE];
+  size_t size = sizeof raw;
+  cold_ref_record r;
+  if (persistent_store_get(COLD_REF_KEY, raw, &size) == LAUNCHCORE_PERSIST_OK &&
+      cold_ref_decode(raw, size, &r))
+    printf("record state=%u flags=%u seq=%u epoch=%u unix=%llu p0=%.1f ground=%.1f lat=%.2f\n",
+           r.state, r.flags, (unsigned)r.seq, (unsigned)r.epoch, (unsigned long long)r.unix_ms,
+           r.p0_pa, r.gps_ground_m, r.pad_lat);
+  else
+    printf("record none\n");
+}
+
+int main(int argc, char **argv)
+{
+  if (argc < 3) return 2;
+  store_path = argv[1];
+  const char *c = argv[2];
+  uint32_t reset_flags = 0U;
+  const char *profile = "pad", *postinit_at = NULL;
+  double dur = 36.0;
+  stub_unix_ms = 1767000000000ULL;
+  for (int i = 3; i < argc; ++i) {
+    const char *kv = argv[i], *v = strchr(kv, '=');
+    if (!v) return 2;
+    ++v;
+    if (!strncmp(kv, "reset=", 6)) reset_flags = !strcmp(v, "iwdg") ? RCC_RSR_IWDGRSTF : 0U;
+    else if (!strncmp(kv, "resumed=", 8)) stub_resumed = (uint32_t)atoi(v);
+    else if (!strncmp(kv, "actuate=", 8)) stub_can_actuate = atoi(v) != 0;
+    else if (!strncmp(kv, "unix=", 5)) stub_unix_ms = strtoull(v, NULL, 10);
+    else if (!strncmp(kv, "refuse=", 7)) stub_admit_refuses = atoi(v) != 0;
+    else if (!strncmp(kv, "fail=", 5)) fail_sets = atoi(v);
+    else if (!strncmp(kv, "profile=", 8)) profile = v;
+    else if (!strncmp(kv, "dur=", 4)) dur = atof(v);
+    else if (!strncmp(kv, "postinit=", 9)) postinit_at = v;
+    else if (!strncmp(kv, "admitted=", 9)) stub_admitted = atoi(v) != 0;
+    else return 2;
+  }
+  baro_ref.ref = (float)P0;
+  baro_gps.state = BARO_GPS_LOCKED;
+  baro_gps.alt = 180.0f;
+  sm.flight = Startup;
+
+  /* main.c order: read the record, then the watchdog boot, then arm. */
+  cold_ref_boot_read();
+  cold_ref_boot_arm(reset_flags);
+  if (create_cold_ref_thread(&(TX_BYTE_POOL){ 0 }) != TX_SUCCESS) return 3;
+
+  if (!strcmp(c, "launch")) {
+    /* A station-admitted Launch (HITL or flight): the owner admits it, the
+     * FSM moves on; the store task writes within its next passes. */
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 20; ++k) { stub_now_ms += 100U; cold_ref_service(); }
+  } else if (!strcmp(c, "new_flight")) {
+    /* Launch, reset to Startup (owner drops admission), Launch again. */
+    for (int round = 0; round < 2; ++round) {
+      stub_admitted = true;
+      for (int k = 0; k < 5; ++k) cold_ref_service();
+      stub_admitted = false;
+      for (int k = 0; k < 5; ++k) cold_ref_service();
+    }
+  } else if (!strcmp(c, "kalman_start")) {
+    /* Operator Kalman start, FAKESTATION or internal Launch: no admission. */
+    sm.flight = Launch;
+    for (int k = 0; k < 50; ++k) cold_ref_service();
+  } else if (!strcmp(c, "landed")) {
+    stub_admitted = true;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+    sm.flight = Landed;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+  } else if (!strcmp(c, "postinit")) {
+    stub_admitted = true;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+    g_conf |= option(Postinit_Requested);
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+  } else if (!strcmp(c, "fly")) {
+    fly(profile, dur, postinit_at);
+    if (g_fc_cold_resumed) {
+      /* The flight lands: E1 ends the record. */
+      sm.flight = Landed;
+      cold_ref_service();
+    }
+  } else if (!strcmp(c, "fly_only")) {
+    fly(profile, dur, postinit_at);
+  } else if (strcmp(c, "boot")) {
+    return 2;
+  }
+  report();
+  return 0;
+}

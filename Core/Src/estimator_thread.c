@@ -17,6 +17,7 @@
 #include "rud_detect.h"
 #include "sensor_plausibility.h"
 #include "deploy_backup.h"
+#include "cold_ref.h"
 
 #define id "EV "
 
@@ -799,6 +800,22 @@ void evaluate_rocket_state(fu32 conf, float dt)
     goto publish;
   }
 #endif
+  /* A cold boot resumed falling at or below the main's height (cold_ref.h):
+   * drogue, then main, at once, in the FSM's order (2026-12-26, msg457). */
+  if (g_fc_cold_main_now) {
+    g_fc_cold_main_now = 0U;
+    if (current() == Apogee && release_parachute(false, false)) {
+      flight_advance(Descent);
+      if (expand_parachute(false, false)) flight_advance(Reefing);
+    }
+  }
+  /* A cold boot resumed in flight (cold_ref.h) seeded the history from one
+   * window fit: fill it with fresh cycles before the FSM compares them. */
+  static uint8_t cold_history;
+  if (g_fc_cold_resumed && cold_history < STATE_HISTORY) {
+    ++cold_history;
+    goto publish;
+  }
 
   state curr = current();
 
@@ -831,9 +848,7 @@ void evaluate_rocket_state(fu32 conf, float dt)
     vigilant_watchdog(conf, curr, dt);
   }
 
-#if BOARD_WATCHDOG_ENABLE
 publish:
-#endif
   propel_kalman_state(conf);
   fc_watchdog_checkpoint();
   board_watchdog_progress(BOARD_WATCHDOG_SAFETY);
@@ -1121,6 +1136,9 @@ static void backup_deployments(void)
    * refused resume it never fires either: no automatic pyro then, by
    * decision (fc_watchdog_recovery.c resume_decided, docs/watchdog.md). */
   if (fc_watchdog_resume_unverified()) return;
+  /* Never after a cold boot (cold_ref.h): it has no launch time base, and
+   * a refused or cold resume gets no timer (2026-12-26). */
+  if (g_fc_cold_resumed) return;
   if (s < Launch || s > Apogee || !backup_armed ||
       (load(&g_conf, Acq) & option(Parachute_Deployed))) return;
   const uint32_t t = now_ms();
@@ -1279,6 +1297,8 @@ void estimator_cancel_evaluation(void)
   dt = 0.0f;
   est_run = 0;
   g_fc_sensor_fallback = 0U;
+  g_fc_cold_resumed = 0U; /* the next flight is a station Launch's */
+  g_fc_cold_main_now = 0U;
   thread_comm_ascent_stage(false);
 }
 

@@ -59,6 +59,7 @@ SedsResult telemetry_poll_discovery(void);
 uint64_t telemetry_now_ms(void);
 uint64_t telemetry_unix_ms(void);
 uint64_t telemetry_unix_s(void);
+uint64_t telemetry_locked_unix_ms(uint32_t max_error_us);
 uint8_t telemetry_unix_is_valid(void);
 
 void telemetry_set_unix_time_ms(uint64_t unix_ms);

@@ -35,7 +35,8 @@ deployment journal and a reset gap of at most 60 seconds. RAM is in a NOLOAD
 section outside startup's BSS zeroing, with a dedicated noncacheable MPU
 region so journal/checkpoint writes cannot remain in a write-back cache. Rebuilding firmware invalidates old records;
 this is warm-reset recovery, not power-loss persistence. Power/brownout resets
-start normally and do not restore flight records.
+start normally and do not restore flight records; one in the air can turn
+automatic deployment back on only by the rule in "Cold boot in the air".
 
 The board reserves RTC binary mode on LSI / 32 (nominal 1 kHz) to measure elapsed
 time across reset. Existing non-LSI RTC ownership is refused rather than resetting
@@ -185,6 +186,155 @@ erase nothing after it; five scrubs after Postinit move a compaction into
 flight with the Postinit trigger alone and not with the Fill/Armed triggers;
 nothing runs after Launch. Release application with it: 456,736 B of 465,920
 (bootloader unchanged).
+
+## Cold boot in the air
+
+A power loss or brownout in flight restarts the FC in Startup with no RAM
+record. Since 2026-12-26 (Rylan, msg451/msg453) it may turn automatic
+deployment back on when the barometer shows the vehicle in the air above the
+pad of a recent station Launch. Code: `Core/Inc/cold_boot_rule.h` (the
+rule), `Core/Inc/cold_ref.h` and `Core/Src/cold_ref.c` (the record and the
+glue).
+
+### The launch record
+
+Persistent-store key `FCRF` (0x46435246), 48 bytes, CRC-32; layout in
+`cold_ref.h`. It holds the launch sequence, the network Unix time of the
+admission, the pad pressure (the tracked barometer reference at the
+admission; it freezes only at boost detection, about 1 Pa later), the pad's
+locked GPS altitude and position, and a state:
+
+- `LAUNCHED`: written once per flight the station's Launch admitted, a HITL
+  Launch included, by the priority-6 store task within 0.1 s of the
+  admission (up to 10 tries). The Launch path is not changed
+  (`tests/test_cold_boot_launch_guard.py`). An operator Kalman start (the
+  bench's HITL evaluation), FAKESTATION and every other internal Launch write
+  nothing.
+- `ENDED`: written at Landed..Recovery, at a Postinit request, and when a
+  cold boot's check gives up. Each only ever removes an enable.
+
+The write stalls Sensor and Estimator while bank 2 is busy (row 800): under
+1 ms for a normal write, about 10-20 ms when it compacts the store (1-2 % of
+writes). These are typical STM32H5 figures, still to be measured on the
+bench. The write lands about 0.1 s after the admission, almost always before
+liftoff. A torn write reads back as the previous record or as no record.
+
+### Who is checked
+
+Only a boot with no IWDG reset flag (a watchdog reset resumes or is refused by
+its own path, and a refused resume gets nothing), no watchdog resume, actuation
+allowed, and a stored `LAUNCHED` record with a pad pressure. Everything else
+starts as before.
+
+### The rule
+
+Enable only when all of these hold:
+
+- no explicit hold (Stop, commissioning, monitor, reset): checked at the
+  admission (`fc_recovery_admit_cold_resume`);
+- the record is from the last 24 h by locked network time (SEDSnet, error
+  bound at most 10 s; at most 60 s ahead); no time, no enable;
+- the barometer, in 1 s windows (at least 25 samples over 600 ms, quadratic
+  fit, height above the saved pad pressure), shows path Q or path D, with the
+  newest window ending at least 30 m above the saved pad;
+- no good GPS fix puts the vehicle on the ground at the pad (the GPS veto).
+
+Path Q (moving): two consecutive windows, IMU present and not at rest in
+either (at rest: 10 or more samples, |a| within 0.1 g of 1 g and spread
+under 0.1 g; rising, a mean |a| within 0.25 g of 1 g also counts as at rest,
+since nothing rises without thrust or coasting at under 1 g), the same sign,
+at least 5 m/s in both, and either 15 m/s or more in both or a GPS
+confirmation in both: 3D fix, 6 or more satellites, vAcc at most 8 m, hAcc at
+most 10 m, fix at most 1.5 s old, within 3 km of the saved pad, at least
+20 m + 3 vAcc above the saved ground, and a GPS vertical speed within 3 m/s
+of the barometer's and at least 3 m/s. The 5 m/s GPS clause rests on an operating
+assumption (Rylan, msg460): the avionics are powered only on the pad and in
+flight, never in a car, and the record is `ENDED` at Landed, so any road
+travel comes after it is closed.
+
+Path D (under a canopy, falling only, no IMU needed): three consecutive
+windows (decided about 3.3 s after the first barometer sample; msg457: a
+boot near the main's height must not fall far past it), each at least
+15 m/s down with an RMS residual of at most 2.5 m, neighbouring windows
+within 6 m/s, at least 45 m lost in all (15 m/s for 3 s), agreeing within
+25 % with the mean speed times the span. The residual and neighbour limits
+are per window and per pair, so they do not change with the count.
+
+GPS veto: a fix with the GPS confirmation's quality at either of the two
+newest windows, within 200 m of the saved pad, at most 20 m + 3 vAcc above
+the saved ground and with a vertical speed of at most 3 m/s blocks every
+enable. It never needs GPS. A fix lagging up to 2 s in boost still reports the
+climb, and near apogee (the only slow phase) the vehicle is hundreds of metres
+above the ground, far beyond multipath errors (tested).
+
+The check gives up 30 s after its first barometer sample (35 s with none),
+writes `ENDED` and leaves deployment off. A Postinit or Launch request
+cancels it.
+
+### On enable
+
+The barometer reference becomes the saved pad pressure, frozen, with no
+re-zero; the state history is seeded from the window; the FSM goes to Coast
+(rising: the drogue at apogee) or Apogee (falling: descent detection fires
+the drogue, then the main at its height). Falling at or below the main's
+height (`REEF_TARGET_ALT`, 457.2 m above the saved pad) at the enable, also
+when the vehicle reached it during the check, the evaluator's next cycle
+fires the drogue and then the main at once, in that order (msg457;
+`tests/test_cold_resume_deploy.py`). Launch_Requested is set, the
+barometric descent filter starts and the estimator resumes. The estimator
+waits for a full fresh state history before the FSM acts. The 30 s backup
+drogue timer never runs after a cold boot (no launch time base). The flight
+writes no new record; Landed ends it.
+
+### Margins
+
+| Case | Worst real case | Passes only at | Margin |
+| --- | --- | --- | --- |
+| Pad, bench, handling, walking | under 1 m/s | 15 m/s | over 15x |
+| Stairs | 1 m/s | 15 m/s | 15x |
+| Fastest lifts (down) | 10 m/s | 15 m/s | 1.5x |
+| Pressurised airliner cabin | about 4 m/s | 15 m/s | about 4x |
+| Car on a steep road, no GPS | 5 m/s | 15 m/s | 3x |
+| Car on a steep road, GPS above the pad (path Q) | 5 m/s | 5 m/s | about 1x (see Residuals) |
+| HVAC / stack effect, IMU at rest (path D) | 100 Pa | 700 Pa ramp, with +120 m drift | 7x |
+| Door slams | 100 Pa | never to 2000 Pa | over 20x |
+| Gust, IMU at rest (path D) | 20 m/s | 45 m/s, with +120 m drift | 2.2x (5x in pressure) |
+| Gust, handled (path Q) | 20 m/s | 28-30 m/s, with +80 m drift, no GPS | 1.4x (2x in pressure) |
+| Weather (3 hPa/h, +-80 m of drift) | under 0.1 m/s | | never |
+| Drogue (15.5-40 m/s) | | | falling at 2.3-3.3 s, IMU or not |
+| Main (7 m/s) | | | only with a swinging IMU and GPS |
+| Boost, coast, apogee | | | rising or falling at 2-5 s |
+
+The path D margins were the same or larger for 4 and 5 windows except the
+rest-like-IMU gust (none passed to 60 m/s) and the HVAC ramp (1000 Pa).
+
+`tests/test_cold_boot_rule.py` runs each case (three noise seeds) and a gust
+sweep (10-50 m/s, 1-8 s ramps, both signs, -80 to +120 m of drift), before
+and after the tightenings, plus a fail-first mutant for every gate.
+
+### Residuals
+
+- Without GPS: a pressure-up gust of about 28-30 m/s or more held on the
+  static port, on top of a barometric drop of 8.5 hPa or more since the
+  launch (within 24 h), can pass. Suction never passes. With a pad GPS fix
+  the veto blocks every case.
+- Path Q with GPS needs only 5 m/s: a car descending a steep road at 5 m/s
+  or more, more than 20 m above and within 3 km of the pad, within 24 h of a
+  `LAUNCHED` record (a flight that never reached Landed on this FC, or a HITL
+  Launch without a Postinit), can pass. Procedure as below.
+- Pressure changes of a real height change: a vacuum chamber, an
+  unpressurised aircraft, a skydive with the avionics, within 24 h of a
+  Launch record. Procedure: request Postinit (it ends the record) or
+  disconnect the pyros first.
+- HITL: a HITL Launch writes the record (msg453). A bench power cycle
+  afterwards is safe only by the rule (still, under 30 m, 30 s): it gives up
+  and ends the record (`tests/test_cold_ref.py`, H1).
+
+### Diagnostics
+
+`g_cold_ref_state` (stored state), `g_cold_ref_check` (`COLD_BOOT_*` of this
+boot), `g_cold_ref_why` (`COLD_WHY_*` of the last window pair),
+`g_cold_ref_writes`, `g_cold_ref_errors`, `g_fc_cold_resumed`.
 
 ## Power loss during a store write
 

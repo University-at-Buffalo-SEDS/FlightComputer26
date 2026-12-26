@@ -356,6 +356,7 @@ int main(void) {
 typedef uint32_t fu32;
 typedef enum {Armed,Launch,Ascent,Coast,Apogee,Descent,Reefing,Landed,Recovery} state;
 static unsigned g_fc_watchdog_resumed=1,decisions,published,checkpoints,progress;
+static unsigned g_fc_cold_resumed,g_fc_cold_main_now;
 /* The resume's live-sensor check (fc_watchdog_recovery.c): pending for
  * `pending` more polls; a rejected resume stays held. */
 static unsigned g_fc_watchdog_resume_rejected,pending,polls;
@@ -376,6 +377,10 @@ static int apogee_source_trusted(void) {return 1;}
 static void propel_kalman_state(fu32 c) {(void)c;published++;}
 static void fc_watchdog_checkpoint(void) {checkpoints++;}
 static void board_watchdog_progress(unsigned m) {assert(m==4);progress++;}
+/* A cold resume's immediate main (cold_ref.h): never set here. */
+static bool release_parachute(bool f,bool m) {(void)f;(void)m;assert(0);return false;}
+static bool expand_parachute(bool f,bool m) {(void)f;(void)m;assert(0);return false;}
+static void flight_advance(state s) {(void)s;assert(0);}
 #define id "test"
 '''
         main=r'''

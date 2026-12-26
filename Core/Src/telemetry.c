@@ -448,6 +448,27 @@ uint64_t telemetry_unix_ms(void) {
 }
 
 
+/* Network time only while this node's time sync is locked to a reference
+ * within max_error_us (a cold boot's 24 h launch-record check, cold_ref.h);
+ * 0 otherwise. */
+uint64_t telemetry_locked_unix_ms(uint32_t max_error_us) {
+#ifdef TELEMETRY_ENABLED
+  if (!telemetry_router_enter()) return 0;
+  uint64_t unix_ms = 0ULL;
+  SedsTimeSyncStatus status;
+  memset(&status, 0, sizeof status);
+  const bool locked = g_router.r &&
+                      seds_router_get_timesync_status(g_router.r, &status) == SEDS_OK &&
+                      status.state == 2U && status.error_bound_us <= max_error_us;
+  if (!locked || seds_router_get_network_time_ms(g_router.r, &unix_ms) != SEDS_OK) unix_ms = 0ULL;
+  if (!telemetry_router_leave()) return 0;
+  return unix_ms;
+#else
+  (void)max_error_us;
+  return 0ULL;
+#endif
+}
+
 uint64_t telemetry_unix_s(void) { return telemetry_unix_ms() / 1000ULL; }
 
 uint8_t telemetry_unix_is_valid(void) { return telemetry_unix_ms() != 0ULL ? 1U : 0U; }
