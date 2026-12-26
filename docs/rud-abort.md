@@ -98,9 +98,18 @@ phase:
   evaluator, and the descent state machine in the distribution thread still
   fired the main.
 - *Now:* it stops the descent state machine too. The automatic detector
-  calls the same `fc_recovery_request_eval_stop()`, logs
-  `RUD: break-up detected; automatic deployment stopped` (ordered message:
-  telemetry and SD), and counts `g_fc_rud_aborts`.
+  calls the same `fc_recovery_request_eval_stop()` first, counts
+  `g_fc_rud_aborts`, and only then logs `RUD_NOTICE`,
+  `RUD: break-up detected; automatic deployment stopped` (an ordered
+  message, sent as `EV RUD: ...`: telemetry and SD). That message is the one
+  thing a trip sends to the station, once per flight (the detector stays
+  fired until the reset to Startup); it uses an existing type, no new radio
+  traffic, at that type's normal priority. The station turns it into an
+  operator notification ("Flight computer detected a breakup: automatic
+  drogue/main off; manual Deploy still works"). The normal status shows the
+  stop as usual: BOARD_HEALTH estimator mode "stopped". Manual Deploy is not
+  affected. `tests/test_rud_detect.py` pins the order and the single
+  message.
 
 ## 4. Evidence: `tools/rud_sweep.py`
 

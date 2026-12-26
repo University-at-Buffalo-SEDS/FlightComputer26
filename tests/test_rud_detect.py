@@ -60,11 +60,83 @@ int main(void)
 '''
 
 
+# The estimator's own watch_for_breakup, cut from estimator_thread.c and run
+# against the real detector. Only message() and the stop are defined, so any
+# other call a trip makes fails to link: a trip sends one notice and nothing
+# else.
+NOTICE_HARNESS = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stdint.h>
+#include <string.h>
+#include "rud_detect.h"
+typedef uint32_t fu32;
+typedef enum { Startup, Armed, Launch, Ascent, Coast, Apogee, Descent } state;
+enum { Using_Ascent_KF = 1U << 3 };
+#define option(x) (x)
+#define id "EV "
+static struct { struct { float x, y, z; } gyro, accl; struct { float alt; } baro; } meas;
+static uint32_t t;
+static uint32_t now_ms(void) { return t; }
+static rud_state rud;
+static volatile uint32_t g_fc_rud_aborts;
+static char trace[64]; static unsigned n_trace, messages, stops;
+static void fc_recovery_request_eval_stop(void) { ++stops; trace[n_trace++] = 'S'; }
+static void message(const char *msg, bool critical)
+{
+  ++messages; trace[n_trace++] = 'M';
+  assert(critical);
+  assert(!strcmp(msg, "EV RUD: break-up detected; automatic deployment stopped"));
+  assert(!strcmp(msg + 3, RUD_NOTICE));
+  assert(g_fc_rud_aborts == stops);
+}
+@WATCH@
+static void steps(unsigned n, state s)
+{
+  for (unsigned i = 0; i < n; ++i) {
+    t += 40;
+    meas.gyro.x = 400.0f; meas.gyro.z = 50.0f; meas.accl.z = 9.8f;
+    meas.baro.alt += (t / 40) % 2 ? 30.0f : -30.0f;
+    watch_for_breakup(Using_Ascent_KF, s);
+  }
+}
+int main(void)
+{
+  steps(200, Armed);                   /* not armed before Launch */
+  assert(n_trace == 0);
+  steps(RUD_WINDOW - 1, Ascent);
+  assert(n_trace == 0);
+  steps(1, Ascent);                    /* the trip: stop, then one notice */
+  assert(!strcmp(trace, "SM") && g_fc_rud_aborts == 1);
+  steps(500, Coast);                   /* still breaking up: nothing more */
+  steps(100, Descent);                 /* disarmed */
+  steps(500, Ascent);                  /* armed again, same flight */
+  assert(!strcmp(trace, "SM") && messages == 1 && stops == 1);
+  rud_reset(&rud);                     /* the reset to Startup: a new flight */
+  steps(RUD_WINDOW, Launch);
+  assert(!strcmp(trace, "SMSM") && messages == 2);
+  return 0;
+}
+"""
+
+
 class RudDetect(unittest.TestCase):
     def test_trigger_rule(self):
         with tempfile.TemporaryDirectory() as tmp:
             src, exe = Path(tmp) / 'r.c', Path(tmp) / 'r'
             src.write_text(HARNESS)
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+                            f'-I{ROOT / "Core/Inc"}', str(src), str(ROOT / 'Core/Src/rud_detect.c'), '-o', str(exe), '-lm'],
+                           check=True)
+            subprocess.run([str(exe)], check=True)
+
+    def test_a_trip_stops_first_then_sends_one_notice(self):
+        evaluation = (ROOT / 'Core/Src/estimator_thread.c').read_text()
+        watch = evaluation[evaluation.index('static inline void watch_for_breakup('):]
+        watch = watch[:watch.index('\n}\n') + 3]
+        with tempfile.TemporaryDirectory() as tmp:
+            src, exe = Path(tmp) / 'n.c', Path(tmp) / 'n'
+            src.write_text(NOTICE_HARNESS.replace('@WATCH@', watch))
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
                             f'-I{ROOT / "Core/Inc"}', str(src), str(ROOT / 'Core/Src/rud_detect.c'), '-o', str(exe), '-lm'],
                            check=True)

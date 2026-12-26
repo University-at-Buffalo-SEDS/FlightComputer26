@@ -32,6 +32,13 @@
 #define RUD_MOTION_MIN        22U   /* 0.88 s of it */
 #define RUD_PRESSURE_MIN      12U   /* about half of it */
 
+/* The one notice a trip sends (critical: an ORDERED_MESSAGE to the station
+ * and the SD log), after the stop. The station keys its operator
+ * notification on this text (GroundStation26 recovery_events.rs), so it is a
+ * contract: change both together. Nothing else is sent for a trip; the
+ * normal status (BOARD_HEALTH estimator mode "stopped") follows as usual. */
+#define RUD_NOTICE "RUD: break-up detected; automatic deployment stopped"
+
 typedef struct {
   uint32_t t_ms;
   bool armed;           /* Launch, Ascent or Coast */

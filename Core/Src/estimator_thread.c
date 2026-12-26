@@ -356,9 +356,11 @@ static inline void watch_for_breakup(fu32 conf, state curr)
   };
   if (rud_step(&rud, &in))
   {
-    ++g_fc_rud_aborts;
-    message(id "RUD: break-up detected; automatic deployment stopped", true);
+    /* Stop first: telling the station waits on the telemetry lock and the
+     * SD queue, and the stop must never wait on either. */
     fc_recovery_request_eval_stop();
+    ++g_fc_rud_aborts;
+    message(id RUD_NOTICE, true);
   }
 }
 
