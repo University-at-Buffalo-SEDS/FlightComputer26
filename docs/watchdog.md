@@ -66,7 +66,8 @@ compared with the restored newest altitude `h`, velocity `v` and phase, with
   energy gives at the ground, `sqrt(v^2 + 2g (max(h, 0) + 30 m))`, so a
   nose-down fall after a failed drogue is never refused for its speed;
   before Coast (thrust possibly left) 420 m/s, the drag-free fall from 9 km,
-  above any apogee this airframe reaches;
+  above any apogee this airframe reaches (a saved state with |v| above
+  420 m/s or |h| above 9 km is refused outright, `RESUME_CHECK_FIT`);
 - in the air (Launch to Reefing), the accelerometer is required (at least 10
   samples in the window) and the vehicle must not sit still: every magnitude
   within 0.1 g of 1 g with each axis within 0.1 g (max - min) is still, and
@@ -96,12 +97,20 @@ restored phase and state are left as they were (`g_fc_watchdog_resume_check`
 reports why: `RESUME_CHECK_NO_BARO` when no fresh barometer sample arrived
 at all, `RESUME_CHECK_TIMEOUT` when some did).
 
-Open question: with a dead or stuck barometer after the reset the timeout
-refuses the resume, so no automatic deployment follows, not even the 30 s
-backup drogue timer. The alternative under discussion keeps only that timer,
-from the restored LaunchClock, when no fresh barometer sample arrives at all
-but a fresh IMU shows flight; it would branch on `RESUME_CHECK_NO_BARO` in
-`resume_decided()`.
+**A refused resume means no automatic pyro at all**, the 30 s backup drogue
+timer included, whatever the reason (a mismatch, the timeout, or a dead or
+stuck barometer, `RESUME_CHECK_NO_BARO`). This is Rylan's decision of
+2026-12-26: the vehicle's independent backup altimeter covers a refused
+resume, together with the operator's Deploy and Expand, while a timer
+running on a state the sensors did not confirm might fire early, which is
+catastrophic. No automatic fallback is to be added to `resume_decided()`.
+
+**The airframe envelope (420 m/s, 9 km) must be revisited, or made a
+per-airframe config, before these electronics fly on a higher-performance
+vehicle.** The current motor cannot reach 9 km; a vehicle that can would
+have genuine resumes refused, and so no automatic pyro
+(`RESUME_CHECK_VMAX_POWERED_MPS` and `RESUME_CHECK_HMAX_M` in
+`Core/Inc/resume_check.h`).
 
 Recovered flight bypasses preflight/postinit and ignition requests. Barometer
 initialization retains launch pressure. Deployment attempts are committed to a

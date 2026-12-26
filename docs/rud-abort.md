@@ -35,7 +35,7 @@ bad readings:
 | Sensor plausibility (sections 5, 7) | an implausible, frozen or silent barometer; an untrusted ascent velocity, a frozen or silent IMU | 0.2-2 s | the filters fall back on the other sensors; deployment continues |
 | Dead-reckoned descent (section 6) | no trustworthy altitude in descent | per step | times the main from the last trustworthy altitude |
 | Drogue timer (section 7) | no drogue 30 s after Launch | – | fires the drogue |
-| Watchdog resume rejected | checkpoint invalid at boot | – | holds the sequence at boot (no flight in progress) |
+| Watchdog resume rejected | checkpoint invalid at boot, or the resume did not match the live sensors (docs/watchdog.md) | – | holds the sequence at boot (no flight in progress); a resume refused by the live-sensor check gets no automatic pyro, the drogue timer included (decision 2026-12-26: the independent backup and the operator's Deploy cover it) |
 
 ## 2. Break-up detector (`Core/Src/rud_detect.c`)
 
@@ -391,7 +391,9 @@ untrusted): no sensor Apogee; the drogue timer fires it. On the IMU alone,
 Apogee is not believed before the last clean barometer state could have
 reached it (at 2 g).
 
-**Drogue timer** (`deploy_backup.h`):
+**Drogue timer** (`deploy_backup.h`). It never runs after a refused watchdog
+resume: that gets no automatic pyro at all (decision 2026-12-26,
+docs/watchdog.md).
 
 - The drogue fires `BACKUP_DROGUE_MS` = 30.0 s after Launch if nothing has
   fired it.

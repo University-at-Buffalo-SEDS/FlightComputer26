@@ -265,10 +265,13 @@ static void resume_check_arm(uint32_t gap)
  * The checkpoints are discarded, so a second watchdog reset within the 60 s
  * cannot resume the refused flight and check it again (no checkpoint is
  * being written: none is while the check is pending).
- * RESUME_CHECK_NO_BARO (no fresh barometer sample at all before the
- * timeout) is refused the same way today, the backup drogue timer included;
- * keeping only that timer when a fresh IMU shows flight is an open question
- * (docs/watchdog.md) and would branch here. */
+ * A refused resume gets NO automatic pyro at all, the 30 s backup drogue
+ * timer included (deployment_pulse.c refuses without
+ * fc_watchdog_can_actuate()), whatever the reason, RESUME_CHECK_NO_BARO
+ * too. Rylan's decision, 2026-12-26: the independent backup altimeter
+ * covers it, with the operator's Deploy, and a timer on a state the sensors
+ * did not confirm might fire early, which is catastrophic. Do not add an
+ * automatic fallback here. */
 static void resume_decided(uint8_t verdict)
 {
     if (verdict == RESUME_CHECK_PENDING) return;

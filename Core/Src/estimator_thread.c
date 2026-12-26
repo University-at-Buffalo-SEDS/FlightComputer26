@@ -1115,7 +1115,9 @@ void estimator_descent_step(fu32 conf, float dt, est_input in)
 static void backup_deployments(void)
 {
   const state s = current();
-  /* Not before a resume matched the live sensors (resume_check.h). */
+  /* Not before a resume matched the live sensors (resume_check.h). After a
+   * refused resume it never fires either: no automatic pyro then, by
+   * decision (fc_watchdog_recovery.c resume_decided, docs/watchdog.md). */
   if (fc_watchdog_resume_unverified()) return;
   if (s < Launch || s > Apogee || !backup_armed ||
       (load(&g_conf, Acq) & option(Parachute_Deployed))) return;

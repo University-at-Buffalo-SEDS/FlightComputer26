@@ -72,6 +72,15 @@
 #define RESUME_CHECK_G          9.80665f
 #define RESUME_CHECK_M_H        30.0f    /* m: barometer noise, gusts, the fit */
 #define RESUME_CHECK_M_V        5.0f     /* m/s */
+/* ======================================================================
+ * AIRFRAME ENVELOPE: REVISIT BEFORE A HIGHER-PERFORMANCE VEHICLE FLIES.
+ * These two limits are set for the current airframe and motor, which
+ * cannot reach 9 km. Before these electronics fly on a vehicle that could
+ * (Rylan, 2026-12-26: "the current motor cannot but eventually the
+ * electronics might"), revisit them or make them a per-airframe config.
+ * Too low, a genuine resume of that vehicle is refused (RESUME_CHECK_FIT,
+ * or VLOW/LOW) and it gets no automatic pyro.
+ * ====================================================================== */
 /* Drag-free fall from 9 km, above any apogee this airframe reaches (its
  * simulated apogees are a few km). Not DR_MAX_MPS (150 m/s): a nose-down
  * fall after a failed drogue can be faster, and refusing it would leave the
