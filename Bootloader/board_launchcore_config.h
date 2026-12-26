@@ -6,7 +6,8 @@
 
 /* Raised with every bootloader release so a bundle carrying it is installed.
  * Boards flashed before LaunchCore 4 run version 1 (the LaunchCore default). */
-#define LAUNCHCORE_BOOTLOADER_VERSION 2u
+/* 2 was LaunchCore 4.0.0; 3 is 4.1.0 (flash ECC handling in the bootloader). */
+#define LAUNCHCORE_BOOTLOADER_VERSION 3u
 
 /* One bootloader (LaunchCore 4 opt-out). Two copies need a never-updated first
  * stage sector plus two copies of the ~15.6 KB signing bootloader, about

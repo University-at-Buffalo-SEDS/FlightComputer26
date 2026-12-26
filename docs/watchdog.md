@@ -244,7 +244,14 @@ cold start the IWDG is not running) nothing ended that: the FC was dead.
 - The store (0x0807C000, 16 KiB) is non-cacheable (MPU region 3 in
   `MPU_Config`), so the ICACHE never serves a store word without the ECC check.
 - The bootloader never reads the store; it is built without this code
-  (`BOARD_STORE_ECC_READS` is set for the application only) and is unchanged.
+  (`BOARD_STORE_ECC_READS` is set for the application only). A double error
+  in the bootloader's own reads (LaunchCore metadata, trial counter, slots,
+  staged images) is LaunchCore's: its `NMI_Handler` clears it, the read
+  returns zeros, and the boot takes the damaged-content path (the other
+  metadata page, the other slot, a rejected staged image); any other NMI in
+  the bootloader resets. `Bootloader/startup.c` has its own core-exception
+  table, so its NMI entry points at LaunchCore's `NMI_Handler` (it was `halt`,
+  which hung the bootloader on such a word).
 - Any other NMI while the IWDG is not running (`IWDG_SR.ONF` clear: a cold
   start before `board_watchdog_start()`, or a `--no-watchdog` build) now resets
   the board (`NVIC_SystemReset`) instead of blinking forever, since nothing
