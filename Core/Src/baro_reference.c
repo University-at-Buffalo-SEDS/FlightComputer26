@@ -91,6 +91,12 @@ float baro_agl(float p, float p0)
   return scale * -isa_pow(p / p0, 1.0f);
 }
 
+float baro_isa_height(float p, float p0)
+{
+  const float scale = BARO_ISA_T0_L * isa_pow(p0 * (1.0f / BARO_ISA_P0), 0.0f);
+  return scale * -isa_pow(p / p0, 1.0f);
+}
+
 void baro_ref_reset(float p, uint32_t now)
 {
   if (!(baro_ref.boot > 0.0f)) baro_ref.boot = p;

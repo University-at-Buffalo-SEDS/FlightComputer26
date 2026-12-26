@@ -145,6 +145,9 @@ bool baro_ref_gps(float msl, uint32_t now, bool on_pad);
 #define BARO_ISA_EXP   0.190263f   /* R*L/g0 = 287.053 * 0.0065 / 9.80665 */
 #define BARO_ISA_P0    101325.0f
 float baro_agl(float p, float p0);
+/* baro_agl() without its one-entry cache, for any task (the cache belongs to
+ * the acquisition task). */
+float baro_isa_height(float p, float p0);
 
 /* For FC BOARD_HEALTH word 15 bits 18..31 (fc_estimator_status.h): bits
  * 0..1 the mode, bits 2..13 the reference minus the boot reference in Pa
