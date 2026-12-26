@@ -4,13 +4,18 @@
  * Persistent-store compaction on the pad (LaunchCore
  * launchcore_persist_reserve_strict). A store write that finds its bank full
  * compacts first, and that erase stalls code fetches from the flash bank. On
- * the first telemetry-loop pass that sees Postinit, the telemetry thread (the
- * runtime store user) makes room for every store write the flight can make,
- * so none of them compacts in flight. The control thread never calls it: it
- * only changes the flight state, which the telemetry thread observes.
+ * the first telemetry-loop pass that sees the FC enter Postinit, or the
+ * network FLIGHT_STATE enter Fill or Armed (a scrub back to Fill or Idle and
+ * a new Armed included), the telemetry thread (the runtime store user) makes
+ * room for every store write the flight can make, so none of them compacts
+ * in flight. Never once the FC has been past Armed, until the next reset:
+ * an operator Kalman stop that returns the FC to Postinit in flight does not
+ * run it. The control thread never calls it: it only changes the flight
+ * state, which the telemetry thread observes.
  *
  * A failure is counted and logged, nothing else: Postinit, Armed and Launch
- * are neither blocked nor delayed, and store readiness is not touched.
+ * are neither blocked nor delayed, and the result does not change store
+ * readiness (persistent_store_reserve does not go through result()).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -27,9 +32,18 @@
 #define PAD_COMPACT_BUDGET_BYTES (2u * (PAD_COMPACT_FLIGHT_STATES * PAD_COMPACT_SPAN(1u) + \
     PAD_COMPACT_SPAN(9u) + 2u * PAD_COMPACT_SPAN(1u) + PAD_COMPACT_SPAN(16u) + PAD_COMPACT_SPAN(8u)))
 
-/* Telemetry thread only, once per loop pass: in_postinit is current() == Postinit.
- * Runs the reserve once per entry into Postinit. */
-void pad_compact_on_state(bool in_postinit);
+/* fcstructs.h flight_state and the network FLIGHT_STATE set (a)
+ * (flight_state_contract.h); telemetry.c checks the first two. */
+#define PAD_COMPACT_LOCAL_POSTINIT 1u
+#define PAD_COMPACT_LOCAL_ARMED 2u
+#define PAD_COMPACT_NET_FILL 2u
+#define PAD_COMPACT_NET_ARMED 6u
+
+/* Telemetry thread only, once per loop pass, with current() and
+ * flight_state_cache_value(). Runs the reserve once per entry of the local
+ * state into Postinit and once per entry of the network state into Fill or
+ * Armed, while the local state is at most Armed and has never been past it. */
+void pad_compact_on_state(uint8_t local_state, uint8_t network_state);
 
 /* Provided by telemetry.c (host tests provide their own). */
 bool pad_compact_on_telemetry_thread(void);

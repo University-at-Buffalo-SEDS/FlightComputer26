@@ -149,26 +149,42 @@ silent fallback to another ignition attempt.
 A store write that finds the active 8 KiB bank full compacts first: it erases
 the other bank and copies the live records there, and the erase stalls code
 fetches from that flash bank. Before this, that could happen on any write,
-including the flight-state writes after Launch. Now, on the first telemetry
-loop pass that sees Postinit, the telemetry thread (the runtime store user)
-calls `pad_compact_on_state()` (`Core/Src/pad_compact.c`), which calls
-`persistent_store_reserve()` and so LaunchCore's
+including the flight-state writes after Launch. Now the telemetry thread (the
+runtime store user) calls `pad_compact_on_state()` (`Core/Src/pad_compact.c`)
+on every loop pass with the FC state and the network FLIGHT_STATE. On the
+first pass that sees the FC enter Postinit, or the network state enter Fill
+or Armed (each scrub back to Fill or Idle and each new Armed included), it
+calls `persistent_store_reserve()` and so LaunchCore's
 `launchcore_persist_reserve_strict()`: when fewer than
-`PAD_COMPACT_BUDGET_BYTES` are free it compacts there, on the pad. The budget
-is twice the store writes possible from Postinit on (the flight state for each
-of the nine states after Postinit, the buzzer and underglow settings, the
-recovery floor and boot generation; 960 B), so none of them compacts in
-flight. It runs once per entry into Postinit and only on the telemetry thread;
-the control thread only changes the flight state. A failure is counted
-(`g_pad_compact_failures`, `g_pad_compact_status`) and sent as an error log
-message; it changes nothing else: Postinit, Armed and Launch are neither
-blocked nor delayed, and store readiness is not touched. The compaction is the
-journaled one every write uses (commit word last), so a power cut in it is
-undone by the boot repair below. `tests/test_pad_compact.py` runs the real
-module on the pinned LaunchCore store with the FC's geometry: the flight's
-writes erase on a nearly full store without the reserve and erase nothing
-after it. Release application with it: 456,164 B of 465,920 (bootloader
-unchanged).
+`PAD_COMPACT_BUDGET_BYTES` are free it compacts there, on the pad. The FC does
+not re-enter Postinit on a scrub, so with the Postinit trigger alone the
+flight-state and underglow writes of a few scrubs could use up the room and
+move the next compaction into flight; the Fill and Armed triggers check again
+before each new Armed. The budget is twice the store writes possible from
+there on (the flight state for each of the nine states after Postinit, the
+buzzer and underglow settings, the recovery floor and boot generation; 960 B),
+so none of them compacts in flight. It never runs once the FC has been past
+Armed, until the next reset: an operator Kalman stop that returns the FC to
+Postinit in flight (`fc_recovery_control_kf_stopped`) does not run it. Only
+the telemetry thread runs it; the control thread only changes the flight
+state. A failure is counted (`g_pad_compact_failures`,
+`g_pad_compact_status`) and sent as an error log message; it changes nothing
+else: Postinit, Armed and Launch are neither blocked nor delayed. The
+reserve's result does not change store readiness (`persistent_store_reserve`
+does not go through `result()`). Taking and releasing the store mutex is the
+same as for every store call (`persistent_store_enter`/`leave`): a call from an
+interrupt or outside the runtime phase, or a mutex wait that is aborted or
+fails, marks the store faulted or clears its readiness. The telemetry-thread
+check runs first and the telemetry thread only runs in the runtime phase, so
+that is not reachable from here. The
+compaction is the journaled one every write uses (commit word last), so a
+power cut in it is undone by the boot repair below. `tests/test_pad_compact.py`
+runs the real module on the pinned LaunchCore store with the FC's geometry:
+the flight's writes erase on a nearly full store without the reserve and
+erase nothing after it; five scrubs after Postinit move a compaction into
+flight with the Postinit trigger alone and not with the Fill/Armed triggers;
+nothing runs after Launch. Release application with it: 456,232 B of 465,920
+(bootloader unchanged).
 
 ## Power loss during a store write
 

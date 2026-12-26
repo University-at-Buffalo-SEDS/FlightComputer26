@@ -1616,7 +1616,8 @@ void telemetry_wake(void)
 /* Pad compaction of the persistent store (pad_compact.c): weak so that host
  * fixtures built without the store still link; the firmware links it
  * (tests/test_pad_compact.py checks the build lists it). */
-extern void pad_compact_on_state(bool in_postinit) __attribute__((weak));
+extern void pad_compact_on_state(uint8_t local_state, uint8_t network_state) __attribute__((weak));
+_Static_assert(Postinit == 1 && Armed == 2, "pad_compact.h PAD_COMPACT_LOCAL_*");
 bool pad_compact_on_telemetry_thread(void)
 {
   return __get_IPSR() == 0U && tx_thread_identify() == &telemetry_thread;
@@ -1707,8 +1708,10 @@ void telemetry_thread_entry(ULONG _)
     telemetry_record_queue_result(k);
     telemetry_republish_flight_state();
     telemetry_push_abort_status();
-    /* Entering Postinit: make room so no store write compacts in flight. */
-    if (pad_compact_on_state != NULL) pad_compact_on_state(current() == Postinit);
+    /* Entering Postinit, Fill or Armed on the pad: make room so no store
+     * write compacts in flight. */
+    if (pad_compact_on_state != NULL)
+      pad_compact_on_state((uint8_t)current(), flight_state_cache_value());
 
     if (telemetry_poll_timesync() != SEDS_OK)
       g_telemetry_timesync_poll_errors++;

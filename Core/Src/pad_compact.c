@@ -8,14 +8,19 @@ volatile uint32_t g_pad_compact_status __attribute__((used));
 volatile uint32_t g_pad_compact_free __attribute__((used));
 volatile uint32_t g_pad_compact_wrong_thread __attribute__((used));
 
-static bool was_postinit;
+static uint8_t last_local = UINT8_MAX, last_network = UINT8_MAX;
+static bool flown; /* past Armed since reset: never again */
 
-
-void pad_compact_on_state(bool in_postinit)
+void pad_compact_on_state(uint8_t local_state, uint8_t network_state)
 {
-    const bool entered = in_postinit && !was_postinit;
-    was_postinit = in_postinit;
-    if (!entered) return;
+    const bool entered =
+        (local_state == PAD_COMPACT_LOCAL_POSTINIT && last_local != local_state) ||
+        ((network_state == PAD_COMPACT_NET_FILL || network_state == PAD_COMPACT_NET_ARMED) &&
+         last_network != network_state);
+    last_local = local_state;
+    last_network = network_state;
+    if (local_state > PAD_COMPACT_LOCAL_ARMED) flown = true;
+    if (!entered || flown) return;
     if (!pad_compact_on_telemetry_thread()) {
         ++g_pad_compact_wrong_thread;
         return;
