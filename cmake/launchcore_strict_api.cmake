@@ -33,6 +33,6 @@ int main(void) {
 }
 ]=] _launchcore_required_strict_api)
     if(NOT _launchcore_required_strict_api)
-        message(FATAL_ERROR "Selected LaunchCore lacks required strict probe/get/set/delete/virgin-provision APIs, record classification, or physical write granule. Use published 3d24b6c6e676ea62d7245bd83a6cf43352b305e4 or a reviewed compatible source. Legacy/reader-only v1.0.0 is unsupported. Selected: ${source}")
+        message(FATAL_ERROR "Selected LaunchCore lacks required strict probe/get/set/delete/virgin-provision APIs, record classification, or physical write granule. Use published 543945e794f554992fa5fc14d618431e30c3a11c or a reviewed compatible source. Legacy/reader-only v1.0.0 is unsupported. Selected: ${source}")
     endif()
 endfunction()

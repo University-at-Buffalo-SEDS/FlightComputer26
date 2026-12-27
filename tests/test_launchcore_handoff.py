@@ -3,7 +3,7 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXED_LAUNCHCORE = "3d24b6c6e676ea62d7245bd83a6cf43352b305e4"
+FIXED_LAUNCHCORE = "543945e794f554992fa5fc14d618431e30c3a11c"
 FIXED_SEDSNET = "main"
 UNSAFE_HANDOFFS = {
     "1ab6cd3dcddb7acaacb9dbfc16159f36f19363a8",
