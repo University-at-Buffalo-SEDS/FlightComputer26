@@ -84,6 +84,7 @@ static void set(uint32_t key, const void *v, size_t n) {
 #define UNDERGLOW 0x55474C57u
 #define FLOOR 0x4252464Cu
 #define BOOT 0x42524745u
+#define LAUNCH_RECORD 0x46435246u /* cold_ref.h FCRF */
 static uint8_t image[STORE_SIZE];
 
 /* A commissioned store, then flight-state and underglow writes until less
@@ -104,12 +105,15 @@ static void fill_until(uint32_t free_below) {
     erases = 0;
 }
 /* Every store write from Postinit on: flight states Armed..Recovery, buzzer,
- * underglow twice, recovery floor and boot generation. Returns the erases. */
+ * underglow twice, recovery floor, boot generation and the launch record
+ * (LAUNCHED, then ENDED). Returns the erases. */
 static unsigned flight(void) {
-    const unsigned before = erases; uint8_t buzz[9] = {0}, floor[16] = {9}, id[8] = {7};
+    const unsigned before = erases; uint8_t buzz[9] = {0}, floor[16] = {9}, id[8] = {7}, rec[48] = {1};
+    set(LAUNCH_RECORD, rec, sizeof rec);
     for (uint8_t state = 2; state <= 10; ++state) set(FLIGHT_STATE, &state, 1);
     set(BUZZER, buzz, sizeof buzz); uint8_t u = 1; set(UNDERGLOW, &u, 1); u = 0; set(UNDERGLOW, &u, 1);
     set(FLOOR, floor, sizeof floor); set(BOOT, id, sizeof id);
+    rec[0] = 2; set(LAUNCH_RECORD, rec, sizeof rec);
     return erases - before;
 }
 static void check_values(void) {
@@ -177,13 +181,13 @@ int main(int argc, char **argv) {
         memcpy(image, flash, sizeof image);
         pad_compact_on_state(STARTUP, N_IDLE); pad_compact_on_state(POSTINIT, N_IDLE);
         assert(g_pad_compact_runs == 1u && erases == 0u);
-        scrubs(5u, 0);                                   /* 20 pad writes, Postinit trigger only */
+        scrubs(10u, 0);                                  /* 40 pad writes, Postinit trigger only */
         const unsigned without = flight();
         assert(without > 0u);                            /* the next compaction lands in flight */
         memcpy(flash, image, sizeof flash); erases = 0; g_pad_compact_runs = 0u; g_pad_compact_compactions = 0u;
         pad_compact_on_state(STARTUP, N_IDLE); pad_compact_on_state(POSTINIT, N_IDLE);
-        scrubs(5u, 1);                                   /* every Fill and Armed entry checks */
-        assert(g_pad_compact_runs == 11u && g_pad_compact_compactions >= 1u);
+        scrubs(10u, 1);                                  /* every Fill and Armed entry checks */
+        assert(g_pad_compact_runs == 21u && g_pad_compact_compactions >= 1u);
         assert(free_now() >= PAD_COMPACT_BUDGET_BYTES);
         const unsigned on_pad = erases;
         pad_compact_on_state(LAUNCH, N_LAUNCH);

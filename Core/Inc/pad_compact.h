@@ -27,10 +27,14 @@
  * - the flight state (1 byte), once per state after Postinit: Armed, Launch,
  *   Ascent, Coast, Apogee, Descent, Reefing, Landed, Recovery (9);
  * - the buzzer setting (9 bytes) and the underglow setting (1 byte, twice);
- * - the recovery floor (16 bytes) and the recovery boot generation (8 bytes). */
+ * - the recovery floor (16 bytes) and the recovery boot generation (8 bytes);
+ * - the launch record (cold_ref.h FCRF, 48 bytes): LAUNCHED and ENDED.
+ * Once over: 9 x 32 + 48 + 2 x 32 + 48 + 32 + 2 x 80 = 640 B; twice: 1280 B. */
 #define PAD_COMPACT_FLIGHT_STATES 9u
+#define PAD_COMPACT_LAUNCH_RECORD 48u /* COLD_REF_SIZE */
 #define PAD_COMPACT_BUDGET_BYTES (2u * (PAD_COMPACT_FLIGHT_STATES * PAD_COMPACT_SPAN(1u) + \
-    PAD_COMPACT_SPAN(9u) + 2u * PAD_COMPACT_SPAN(1u) + PAD_COMPACT_SPAN(16u) + PAD_COMPACT_SPAN(8u)))
+    PAD_COMPACT_SPAN(9u) + 2u * PAD_COMPACT_SPAN(1u) + PAD_COMPACT_SPAN(16u) + PAD_COMPACT_SPAN(8u) + \
+    2u * PAD_COMPACT_SPAN(PAD_COMPACT_LAUNCH_RECORD)))
 
 /* fcstructs.h flight_state and the network FLIGHT_STATE set (a)
  * (flight_state_contract.h); telemetry.c checks the first two. */

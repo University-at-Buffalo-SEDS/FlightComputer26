@@ -163,7 +163,8 @@ flight-state and underglow writes of a few scrubs could use up the room and
 move the next compaction into flight; the Fill and Armed triggers check again
 before each new Armed. The budget is twice the store writes possible from
 there on (the flight state for each of the nine states after Postinit, the
-buzzer and underglow settings, the recovery floor and boot generation; 960 B),
+buzzer and underglow settings, the recovery floor and boot generation, and
+the launch record's `LAUNCHED` and `ENDED`: 640 B once, 1280 B reserved),
 so none of them compacts in flight. It never runs once the FC has been past
 Armed, until the next reset: an operator Kalman stop that returns the FC to
 Postinit in flight (`fc_recovery_control_kf_stopped`) does not run it. Only
