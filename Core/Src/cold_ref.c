@@ -11,6 +11,7 @@
 #include "fc_watchdog_recovery.h"
 #include "persistent_store.h"
 #include "thread_comm.h"
+#include "network_stamp.h"
 #ifdef TELEMETRY_ENABLED
 #include "telemetry.h"
 #endif
@@ -50,12 +51,12 @@ static volatile bool wake_ready, stop_kick, stop_timed;
 static volatile uint32_t stop_ms;
 /* The station's Aborted (cold_ref_station_aborted): the newest stamp, until
  * the telemetry task can place it by the locked network clock, then whether
- * it is after this record's Launch. aborted_epoch, aborted_stamp and
+ * it is after this record's Launch. Only the latest stamp is kept (a newer
+ * time base wins), so an older replay cannot replace it. aborted_key and
  * aborted_pending are written and read by the telemetry task only (the
  * FLIGHT_STATE callback and cold_ref_report), so they need no guard;
  * station_aborted is also read by enable() on the acquisition task. */
-static uint16_t aborted_epoch;
-static uint64_t aborted_stamp;
+static uint64_t aborted_key; /* network_stamp_key(): later epoch, then later ms */
 static bool aborted_pending;
 static volatile bool station_aborted;
 
@@ -296,8 +297,9 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
 
 void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
 {
-  aborted_epoch = time_epoch;
-  aborted_stamp = stamp_ms;
+  const uint64_t key = network_stamp_key(time_epoch, stamp_ms);
+  if (key <= aborted_key) return; /* none, or not later than one already seen */
+  aborted_key = key;
   aborted_pending = true; /* last: the stamp is complete when this is seen */
 }
 
@@ -313,7 +315,8 @@ void cold_ref_report(void)
   /* Only while the check is pending, and only a stamp after this record's
    * Launch (less the slack the record's own time trails the admission by). */
   if (aborted_pending && cold_boot_pending(&check) && (stored.flags & COLD_REF_F_TIME)) {
-    const int after = telemetry_stamp_after(aborted_epoch, aborted_stamp,
+    const int after = telemetry_stamp_after(network_stamp_epoch(aborted_key),
+                                            network_stamp_ms(aborted_key),
                                             stored.unix_ms - COLD_REF_ABORT_SLACK_MS,
                                             COLD_REF_TIME_ERR_US);
     if (after >= 0) aborted_pending = false;

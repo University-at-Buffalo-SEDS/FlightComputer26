@@ -372,6 +372,13 @@ class ColdRefGlueTests(unittest.TestCase):
                       'aborted_at=0.5')
         self.assertEqual((v['check'], v['cold']), (GIVE_UP, 0))
 
+    def test_an_older_replay_never_replaces_a_later_aborted(self):
+        # Final review L2a: the latest stamp is kept, not the last arrival.
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', f'aborted={NOW + 5000}',
+                      f'aborted2={NOW - 60000}', 'aborted_at=0.5')
+        self.assertEqual((v['check'], v['cold']), (GIVE_UP, 0))
+
     def test_no_station_reply_has_no_effect(self):
         self.launched()
         base = self.boot('fly_only', 'profile=drogue', 'dur=10')

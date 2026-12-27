@@ -43,6 +43,18 @@ def extract(source, signature):
 
 
 class LaunchPathFrozenTests(unittest.TestCase):
+    def test_the_registered_flight_state_callback_ends_in_the_frozen_one(self):
+        # persist_update is frozen; the callback registered for FLIGHT_STATE is
+        # station_update, which must end in it and return nothing else.
+        cache = (ROOT / 'Core/Src/flight_state_cache.c').read_text()
+        body = extract(cache, 'static SedsResult station_update(const SedsPacketView *packet, void *user)')
+        statements = [line.strip() for line in body.splitlines() if line.strip()]
+        self.assertEqual(statements[-2:], ['return persist_update(packet, user);', '}'])
+        self.assertEqual(body.count('return'), 1)
+        registrations = re.findall(r'seds_router_on_network_variable_update\(\s*router,\s*'
+                                   r'SEDS_DT_FLIGHT_STATE,\s*(\w+),', cache)
+        self.assertEqual(registrations, ['station_update'])
+
     def test_launch_path_byte_identical(self):
         for path, signature, digest in FROZEN:
             with self.subTest(function=signature):

@@ -369,8 +369,15 @@ second condition: the verdict often comes 1-3 s after the first barometer
 sample, which can be before the FC has found the network, locked its time
 and had the station's reply, so in practice the station check refuses only
 when the verdict takes longer (a slow or noisy descent) or the network is
-quick. The first condition is the one that matters: a full power loss
-inside a few milliseconds of the ABORT. The Renode H5 platform models no TAMP, so the latch is tested on
+quick. A station restarted since the ABORT does not change the verdict:
+the GS stores the retained Aborted with its original stamp and time-base
+epoch, raises the network epoch to at least that epoch at boot, and
+re-sends it with the original stamp. If the FC's time base has moved to a
+newer epoch since, the older stamp counts as not after the Launch and the
+refusal is missed, never applied falsely. The FC keeps the latest Aborted
+stamp it has seen (a newer epoch wins), so an older replay cannot replace
+a newer one. The first condition is the one that matters: a full
+power loss inside a few milliseconds of the ABORT. The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
 old ABORT, a stale latch, survival across resets and every non-clearing path,

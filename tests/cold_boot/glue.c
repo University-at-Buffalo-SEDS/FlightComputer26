@@ -44,7 +44,7 @@ __attribute__((weak)) void cold_ref_station_aborted(uint16_t time_epoch, uint64_
 /* The station's Aborted, as flight_state_cache.c's persist_update hands it
  * over (authorized, in order): stamp in network Unix ms, epoch 0; delivered
  * at aborted_at s into a fly. */
-static uint64_t aborted_stamp;
+static uint64_t aborted_stamp, aborted_stamp2;
 static double aborted_at = -1.0;
 /* The store task's own loop, run for a bounded number of waits. */
 static void (*thread_entry)(ULONG);
@@ -208,7 +208,11 @@ static void fly(const char *profile, double dur, const char *postinit_at)
     stub_now_ms = 1000U + ms;
     const double t = ms / 1000.0;
     if (t_postinit >= 0.0 && t >= t_postinit) g_conf |= option(Postinit_Requested);
-    if (aborted_at >= 0.0 && t >= aborted_at) { cold_ref_station_aborted(0U, aborted_stamp); aborted_at = -1.0; }
+    if (aborted_at >= 0.0 && t >= aborted_at) {
+      cold_ref_station_aborted(0U, aborted_stamp);
+      if (aborted_stamp2) cold_ref_station_aborted(0U, aborted_stamp2); /* same pass */
+      aborted_at = -1.0;
+    }
     double h = 0.0, g = 1.0;
     if (!strcmp(profile, "drogue")) h = 900.0 - 25.0 * t;
     else if (!strcmp(profile, "low")) h = 440.0 - 25.0 * t;    /* below the main */
@@ -279,6 +283,7 @@ int main(int argc, char **argv)
     else if (!strncmp(kv, "latch=", 6)) { stub_tamp.BKP30R = UINT32_C(0x53544F50); stub_tamp.BKP31R = (uint32_t)atoi(v); }
     else if (!strncmp(kv, "aborted=", 8)) aborted_stamp = strtoull(v, NULL, 10);
     else if (!strncmp(kv, "aborted_at=", 11)) aborted_at = atof(v);
+    else if (!strncmp(kv, "aborted2=", 9)) aborted_stamp2 = strtoull(v, NULL, 10);
     else if (!strncmp(kv, "vbat=", 5)) { if (!atoi(v)) stub_tamp.BKP30R = stub_tamp.BKP31R = 0U; }
     else return 2;
   }
