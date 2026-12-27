@@ -78,6 +78,7 @@ static bool fc_watchdog_record_deployment(bool reef,bool manual){(void)reef;(voi
 static bool fc_watchdog_hold_for_operator_reset(void){assert(irq);seal=1;return true;}
 static unsigned stop_latches; /* cold_ref.c's backup-domain ABORT latch */
 static void cold_ref_stop_latch_locked(void){assert(irq);++stop_latches;}
+static void cold_ref_stop_wake(void){} /* ThreadX event set: callable masked too */
 static bool fc_watchdog_begin_new_flight(void){assert(irq);seal=0;return true;}
 static bool fc_watchdog_startup_reset_ready(void){return durable;}
 int32_t flight_state_cache_reset_startup(void){assert(!irq);++commits;durable=true;return 0;}

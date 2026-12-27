@@ -68,6 +68,7 @@ extern volatile uint32_t g_cold_ref_check;    /* COLD_BOOT_* of this boot */
 extern volatile uint32_t g_cold_ref_why;      /* COLD_WHY_* of the last pair */
 extern volatile uint32_t g_cold_ref_writes;
 extern volatile uint32_t g_cold_ref_errors;
+extern volatile uint32_t g_cold_ref_stop_end_ms; /* Stop -> ENDED in flash, ms */
 extern volatile uint32_t g_fc_cold_resumed;   /* deployment re-enabled */
 /* Set with the enable when falling at or below REEF_TARGET_ALT: the
  * evaluator's next cycle fires the drogue, then the main. */
@@ -79,6 +80,9 @@ extern volatile uint32_t g_fc_cold_main_now;
  * clears it (cold_ref_service). While it covers the stored record, no cold
  * boot arms or enables. */
 void cold_ref_stop_latch_locked(void);
+/* The same setter, after it released the IRQ mask: wake the store task so
+ * the Stop's ENDED write is tried at once (no flash work in the caller). */
+void cold_ref_stop_wake(void);
 /* MAIN, store boot phase, before any task: read the record. */
 void cold_ref_boot_read(void);
 /* MAIN, after fc_watchdog_recovery_boot(): start the check on a cold boot
@@ -89,7 +93,8 @@ void cold_ref_boot_arm(uint32_t reset_flags);
 bool cold_ref_check_pending(void);
 void cold_ref_check_step(const float *accel, float pressure_pa);
 void cold_ref_check_gps(uint32_t fix_ms, float alt_m, float lat, float lon);
-/* The lowest-priority store task, and one pass of it (every 100 ms). */
+/* The lowest-priority store task, and one pass of it (every 100 ms; at once
+ * after cold_ref_stop_wake()). */
 unsigned int create_cold_ref_thread(void *byte_pool);
 void cold_ref_service(void);
 /* Telemetry task, every loop: the record's notes to the station (boot

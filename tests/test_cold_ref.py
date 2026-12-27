@@ -309,6 +309,21 @@ class ColdRefGlueTests(unittest.TestCase):
         # Only a new admitted flight's LAUNCHED write clears it.
         self.assertEqual(self.boot('launch')['latch'], 0)
 
+    def test_a_stop_writes_ended_at_once_not_at_the_next_pass(self):
+        # 2026-12-26 (Rylan): VBAT is not wired, so a full power loss clears
+        # the latch; the Stop wakes the store task, whose ENDED write starts
+        # at once instead of up to 100 ms later.
+        v = self.boot('abort_wake')
+        self.assertEqual(v['record']['state'], ENDED)
+        self.assertEqual((v['ended_after'], v['stop_end']), (0, 1))
+
+    def test_a_stop_skips_an_earlier_retry_wait(self):
+        # Landed's ENDED was refused and waits 1 s to retry; the Stop's first
+        # try is immediate all the same.
+        v = self.boot('abort_wake_retry')
+        self.assertEqual(v['record']['state'], ENDED)
+        self.assertEqual(v['ended_after'], 0)
+
     def test_ended_retry_is_rate_limited(self):
         run = self.notes('end_retry')
         sets = int(re.search(r'sets=(\d+)', run.stdout).group(1))
@@ -463,6 +478,19 @@ class AbortLatchSourceTests(unittest.TestCase):
             if path.name not in ('cold_ref.c', 'fc_recovery_owner.c'):
                 self.assertNotIn('cold_ref_stop_latch_locked', text, path.name)
                 self.assertNotRegex(text, r'TAMP->BKP\d+R', path.name)
+
+    def test_stop_wakes_the_store_task_after_the_mask_without_flash_work(self):
+        owner = (SRC / 'fc_recovery_owner.c').read_text()
+        body = owner[owner.index('void fc_recovery_manual_stop_original_utc('):]
+        body = body[:body.index('\n}\n')]
+        self.assertEqual(body.count('cold_ref_stop_wake();'), 1)
+        self.assertLess(body.rindex('__set_PRIMASK(mask);'), body.index('cold_ref_stop_wake();'))
+        self.assertNotIn('persistent_store', body)
+        cold = (SRC / 'cold_ref.c').read_text()
+        wake = cold[cold.index('void cold_ref_stop_wake(void)'):]
+        wake = wake[:wake.index('\n}\n')]
+        self.assertNotRegex(wake, r'persistent_store|write_record|__disable_irq')
+        self.assertIn('tx_event_flags_set(&wake', wake)
 
     def test_write_access_before_every_backup_register_access(self):
         cold = (SRC / 'cold_ref.c').read_text()

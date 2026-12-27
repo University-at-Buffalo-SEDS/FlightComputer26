@@ -121,6 +121,7 @@ static bool fc_watchdog_record_deployment(bool reef,bool manual){(void)manual;hi
 static bool fc_watchdog_hold_for_operator_reset(void){assert(irq);if(seal_error)return false;seal=1;return true;}
 static unsigned stop_latches; /* cold_ref.c's backup-domain ABORT latch */
 static void cold_ref_stop_latch_locked(void){assert(irq);++stop_latches;}
+static void cold_ref_stop_wake(void){} /* ThreadX event set: callable masked too */
 static bool fc_watchdog_begin_new_flight(void){assert(irq);seal=0;++arms;return true;}
 bool fc_recovery_control_new_flight_ready(void){assert(irq);return arm_ready;}
 void fc_recovery_control_new_flight(void){assert(irq);g_conf&=~(Parachute_Deployed|Parachute_Expanded);}

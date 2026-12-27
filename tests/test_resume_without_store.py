@@ -155,6 +155,7 @@ static bool fc_watchdog_record_deployment(bool reef, bool manual) {
 }
 static bool fc_watchdog_hold_for_operator_reset(void) { assert(irq); seal = 1U; return true; }
 static void cold_ref_stop_latch_locked(void) { assert(irq); } /* backup-domain latch */
+static void cold_ref_stop_wake(void) {} /* store task wake (an event set) */
 static bool fc_watchdog_begin_new_flight(void) { assert(irq); seal = 0U; return true; }
 bool fc_recovery_control_ready(void) { return true; }
 bool fc_recovery_control_is_startup(void) { return false; }

@@ -223,9 +223,10 @@ the SPI DMA completion callbacks, the EXTI0/4/7 and FDCAN1_IT1 handlers,
 memcpy/memset/memmove, `arm_mat_add/sub/trans_f32`, `baro_read_u8` and the
 store code itself, about 197 KB of code; the GPDMA1 channel 0/1 handlers,
 the sensor and estimator task loops, the FSM and the descent filter are in
-bank 1 but call into bank 2): under
-1 ms for a normal write, about 10-20 ms when it compacts the store (1-2 % of
-writes). These are typical STM32H5 figures, still to be measured on the
+bank 1 but call into bank 2): about
+2 ms for a normal write on LaunchCore 4.2.0 (its one-scan strict history
+reads about 10,000 flash words), about 10-20 ms when it compacts the store
+(1-2 % of writes). These are typical STM32H5 figures, still to be measured on the
 bench. The write lands about 0.1 s after the admission, almost always before
 liftoff. A torn write reads back as the previous record or as no record.
 
@@ -264,10 +265,10 @@ of them request Postinit (it ends the record) before the avionics travel.
 
 ### The ABORT latch
 
-An `ENDED` write takes up to a second or more (a refused write retries once a
-second), so a brownout right after the operator's Stop/ABORT could leave the
-stopped flight's `LAUNCHED` record behind. The Stop therefore also sets a
-latch in the backup domain, which no reset clears:
+A power loss right after the operator's Stop/ABORT, before its `ENDED`
+reaches flash, would leave the stopped flight's `LAUNCHED` record behind.
+Two things close that gap: the Stop's `ENDED` is written at once (below),
+and the Stop sets a latch in the backup domain, which no reset clears:
 
 - TAMP backup registers 30 (`0x53544F50`, `STOP`) and 31 (the highest record
   sequence the Stop covers: the stored record's + 1, so a `LAUNCHED` write in
@@ -300,10 +301,33 @@ an IWDG reset, a brownout (BOR) reset and a dip that does not take VDD below
 the backup domain's minimum; a full power loss, the usual cold boot, clears
 it. The residual: after a full power loss only the flash path applies, the
 `ENDED` record, if it landed before the power went. A tamper event would
-also erase the latch (no tamper input is configured). The Renode H5 platform models no TAMP, so the latch is tested on
+also erase the latch (no tamper input is configured).
+
+The Stop's `ENDED` is therefore written at once. After releasing the IRQ
+mask, `fc_recovery_manual_stop_original_utc()` calls `cold_ref_stop_wake()`,
+which only sets the store task's event flag (no flash work in the Stop's
+context); the store task, which otherwise passes every 100 ms, wakes and
+writes `ENDED` on that pass, its first try not held by an earlier refused
+write's retry wait (a refused `ENDED` still retries once a second). The
+remaining window from the Stop to `ENDED` in flash, estimated for the
+250 MHz H523 (5 wait states) and still to be measured:
+
+- wake latency: the store task (priority 6) runs as soon as the priority 4
+  and 5 tasks (control, telemetry, sensor, estimator) next wait; typically
+  well under 2 ms, at most about one of their cycles (about 10 ms);
+- the write on LaunchCore 4.2.0 (3d24b6c's one-scan strict history): about
+  10,000 flash reads, about 1-2 ms, plus programming four or five 16-byte
+  words at about 50 µs each and the verify read, about 0.3 ms;
+- so about 2-4 ms in all, up to about 25-30 ms when the write has to
+  compact the store (1-2 % of writes); before, up to 100 ms more for the
+  next pass.
+
+`g_cold_ref_stop_end_ms` holds the measured Stop-to-`ENDED` time (ms, +1)
+of the last Stop. The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
-old ABORT, a stale latch, survival across resets and every non-clearing path).
+old ABORT, a stale latch, survival across resets and every non-clearing path,
+and the Stop's `ENDED` written on the wake, not 100 ms later).
 
 ### Who is checked
 
@@ -465,6 +489,8 @@ Still to be measured on hardware:
 - time to a locked network time after a cold boot: it must lock well within
   the 30 s check (no time, no enable);
 - the barometer's real output period (the rule counts 20 samples per 1 s);
+- the Stop-to-`ENDED` window: `g_cold_ref_stop_end_ms` after a Stop with a
+  `LAUNCHED` record stored (expect about 2-4 ms);
 - the main (MSP) stack's low-water mark: fill `_end`..`_estack` at boot (or
   scan it with the debugger after a flight-like run with CAN, SD and sensor
   traffic); 20.0 KB is left for interrupts.
@@ -474,7 +500,8 @@ Still to be measured on hardware:
 `g_cold_ref_state` (stored state), `g_cold_ref_check` (`COLD_BOOT_*` of this
 boot), `g_cold_ref_why` (`COLD_WHY_*` of the last window pair),
 `g_cold_ref_writes`, `g_cold_ref_errors`, `g_fc_cold_resumed`,
-`g_cold_ref_stack_free_min`.
+`g_cold_ref_stack_free_min`, `g_cold_ref_stop_end_ms` (Stop to `ENDED` in
+flash, ms + 1).
 
 ## Power loss during a store write
 

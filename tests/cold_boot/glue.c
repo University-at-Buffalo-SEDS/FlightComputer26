@@ -7,6 +7,7 @@
 #include "baro_reference.h"
 #include "fc_recovery_owner.h"
 #include <math.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -34,6 +35,24 @@ static int sets;
 /* The firmware's latch setter (cold_ref.c); weak here only so this glue
  * still builds against a cold_ref.c without it (the fail-first check). */
 __attribute__((weak)) void cold_ref_stop_latch_locked(void) {}
+__attribute__((weak)) void cold_ref_stop_wake(void) {}
+__attribute__((weak)) volatile uint32_t g_cold_ref_stop_end_ms;
+/* The store task's own loop, run for a bounded number of waits. */
+static void (*thread_entry)(ULONG);
+static jmp_buf loop_exit;
+static int loop_waits = -1; /* waits left before the loop is left (-1: not running) */
+static uint32_t last_set_ms;
+static void loop_wait(ULONG ticks, bool woken)
+{
+  if (loop_waits >= 0 && loop_waits-- == 0) longjmp(loop_exit, 1);
+  if (!woken) stub_now_ms += (uint32_t)ticks; /* TX_TIMER_TICKS_PER_SECOND is 1000 */
+}
+static void run_task(int waits)
+{
+  loop_waits = waits;
+  if (!setjmp(loop_exit)) thread_entry(0U);
+  loop_waits = -1;
+}
 static void stub_stop(void);
 
 uint32_t now_ms(void) { return stub_now_ms; }
@@ -41,7 +60,21 @@ void message(const char *text, bool important) { (void)important; fprintf(stderr
 void descent_initialize(fu32 conf) { (void)conf; ++stub_descent_calls; }
 void timer_update(int which) { (void)which; }
 UINT tx_thread_resume(TX_THREAD *t) { if (t == &estimator_thread) ++stub_resume_calls; return 0; }
-UINT tx_thread_sleep(ULONG ticks) { (void)ticks; return 0; }
+UINT tx_thread_sleep(ULONG ticks) { loop_wait(ticks, false); return 0; }
+UINT tx_event_flags_create(TX_EVENT_FLAGS_GROUP *g, CHAR *name) { (void)name; g->flags = 0U; return TX_SUCCESS; }
+UINT tx_event_flags_set(TX_EVENT_FLAGS_GROUP *g, ULONG flags, UINT option)
+{
+  (void)option; g->flags |= (unsigned)flags; return TX_SUCCESS;
+}
+UINT tx_event_flags_get(TX_EVENT_FLAGS_GROUP *g, ULONG requested, UINT option, ULONG *actual,
+                        ULONG wait)
+{
+  const bool set = (g->flags & requested) != 0U;
+  *actual = g->flags;
+  if (set && option == TX_OR_CLEAR) g->flags &= ~(unsigned)requested;
+  loop_wait(wait, set);
+  return set ? TX_SUCCESS : TX_NO_EVENTS;
+}
 UINT tx_byte_allocate(TX_BYTE_POOL *pool, VOID **p, ULONG size, ULONG wait)
 {
   (void)pool; (void)wait; *p = malloc(size); return *p ? TX_SUCCESS : TX_NO_MEMORY;
@@ -49,7 +82,8 @@ UINT tx_byte_allocate(TX_BYTE_POOL *pool, VOID **p, ULONG size, ULONG wait)
 UINT tx_thread_create(TX_THREAD *t, CHAR *name, void (*entry)(ULONG), ULONG input, VOID *stack,
                       ULONG size, UINT prio, UINT preempt, ULONG slice, UINT start)
 {
-  (void)t; (void)name; (void)entry; (void)input; (void)size; (void)preempt; (void)slice; (void)start;
+  (void)t; (void)name; (void)input;
+  thread_entry = entry; (void)size; (void)preempt; (void)slice; (void)start;
   free(stack);
   return prio == 6U ? TX_SUCCESS : 1U;
 }
@@ -92,6 +126,7 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
   if (!f) return LAUNCHCORE_PERSIST_IO;
   fwrite(value, 1, value_size, f);
   fclose(f);
+  last_set_ms = stub_now_ms;
   return LAUNCHCORE_PERSIST_OK;
 }
 
@@ -119,6 +154,7 @@ static void stub_stop(void)
   stub_stopped = true;
   cold_ref_stop_latch_locked();
   __set_PRIMASK(mask);
+  cold_ref_stop_wake(); /* after the mask, as the owner does */
 }
 bool fc_recovery_requires_new_flight(void) { return stub_stopped; }
 void control_keep_baro_reference(void) { ++stub_keep_calls; }
@@ -272,6 +308,24 @@ int main(int argc, char **argv)
     stub_admitted = true;
     sm.flight = Launch;
     for (int k = 0; k < 30; ++k) cold_ref_service();
+  } else if (!strcmp(c, "abort_wake") || !strcmp(c, "abort_wake_retry")) {
+    /* The store task's own loop: Launch, then the operator's Stop; how long
+     * after the Stop does ENDED land? abort_wake_retry: an earlier ENDED
+     * (Landed) is in its 1 s retry wait when the Stop comes. */
+    stub_admitted = true;
+    sm.flight = Launch;
+    run_task(5);
+    if (c[10] == '_') {
+      sm.flight = Landed;
+      fail_sets = sets + 1;
+      run_task(2);
+      sm.flight = Launch;
+    }
+    const uint32_t stop_at = stub_now_ms;
+    stub_stop();
+    run_task(3);
+    printf("check=%u ended_after=%d stop_end=%u\n", (unsigned)g_cold_ref_check,
+           (int)(last_set_ms - stop_at), (unsigned)g_cold_ref_stop_end_ms);
   } else if (!strcmp(c, "landed_only") || !strcmp(c, "postinit_only")) {
     /* No admission this boot: Landed, or the operator's Postinit. */
     if (c[0] == 'l') sm.flight = Landed;

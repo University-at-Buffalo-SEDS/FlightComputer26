@@ -14,6 +14,14 @@ typedef void VOID;
 typedef unsigned int UINT;
 typedef struct { int unused; } TX_THREAD;
 typedef struct { int unused; } TX_BYTE_POOL;
+typedef struct { unsigned flags; } TX_EVENT_FLAGS_GROUP;
+#define TX_OR 0U
+#define TX_OR_CLEAR 1U
+#define TX_NO_EVENTS 7U
+UINT tx_event_flags_create(TX_EVENT_FLAGS_GROUP *g, CHAR *name);
+UINT tx_event_flags_set(TX_EVENT_FLAGS_GROUP *g, ULONG flags, UINT option);
+UINT tx_event_flags_get(TX_EVENT_FLAGS_GROUP *g, ULONG requested, UINT option, ULONG *actual,
+                        ULONG wait);
 #define TX_SUCCESS 0U
 #define TX_NO_MEMORY 0x10U
 #define TX_NO_WAIT 0U

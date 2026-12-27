@@ -29,8 +29,10 @@ static volatile bool kf_stop;
  * can deliver one operator Abort more than once (retries, relays); every
  * copy carries the same original UTC and must not invalidate tickets again. */
 static volatile uint64_t latched_stop_source;
-/* cold_ref.c (cold_ref.h): the backup-domain ABORT latch, IRQ-masked. */
+/* cold_ref.c (cold_ref.h): the backup-domain ABORT latch, IRQ-masked, and
+ * the store task's wake for the Stop's ENDED write, unmasked. */
 void cold_ref_stop_latch_locked(void);
+void cold_ref_stop_wake(void);
 
 static bool reset_active(void)
 {
@@ -156,6 +158,7 @@ void fc_recovery_manual_stop_original_utc(uint64_t source)
     deployment_pulse_cancel_locked();
     __set_PRIMASK(mask);
     fc_recovery_control_wake();
+    cold_ref_stop_wake(); /* ENDED now, from the store task */
 }
 
 /* Admission proof is sampled under the same IRQ owner as Stop/pyro. Sensor

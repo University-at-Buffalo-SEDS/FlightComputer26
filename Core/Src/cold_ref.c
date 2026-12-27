@@ -29,6 +29,9 @@ volatile uint32_t g_cold_ref_writes __attribute__((used));
 volatile uint32_t g_cold_ref_errors __attribute__((used));
 volatile uint32_t g_fc_cold_resumed __attribute__((used));
 volatile uint32_t g_fc_cold_main_now __attribute__((used));
+/* ms from the operator's Stop to its ENDED landing in flash, last one
+ * (0: none yet). The bench measures the brownout window with it. */
+volatile uint32_t g_cold_ref_stop_end_ms __attribute__((used));
 
 /* The newest stored record, as read at boot and as written since. Only the
  * store task writes it after boot. */
@@ -40,6 +43,11 @@ static volatile bool give_up_end;   /* acquisition -> store task (E3) */
 static volatile bool latched_end;   /* boot arm -> store task (E4 after a reset) */
 static uint32_t last_fix_ms;
 TX_THREAD cold_ref_thread;
+/* The operator's Stop wakes the store task at once (cold_ref_stop_wake), so
+ * its ENDED write does not wait for the next 100 ms pass. */
+static TX_EVENT_FLAGS_GROUP wake;
+static volatile bool wake_ready, stop_kick, stop_timed;
+static volatile uint32_t stop_ms;
 
 void control_keep_baro_reference(void);
 
@@ -98,6 +106,17 @@ void cold_ref_stop_latch_locked(void)
   __DSB();
   TAMP->BKP30R = STOP_MAGIC;
   __DSB();
+}
+
+/* fc_recovery_manual_stop_original_utc(), after it released the IRQ mask:
+ * no flash work here, only the wake. The store task's next pass writes
+ * ENDED (E4) at once, its first try not held by an earlier retry wait. */
+void cold_ref_stop_wake(void)
+{
+  stop_ms = now_ms();
+  stop_timed = true;
+  stop_kick = true;
+  if (wake_ready) (void)tx_event_flags_set(&wake, 1U, TX_OR);
 }
 
 /* A record the latch covers: no cold resume of it. */
@@ -360,8 +379,16 @@ static void end_record(void)
   if (end_wait) { --end_wait; return; }
   cold_ref_record r = stored;
   r.state = COLD_REF_ENDED;
-  if (write_record(&r)) { post_note(NOTE_ENDED, end_reason); end_reason = 0U; }
-  else end_wait = COLD_REF_END_RETRY;
+  if (write_record(&r)) {
+    if (end_reason == END_STOP && stop_timed) {
+      stop_timed = false;
+      g_cold_ref_stop_end_ms = now_ms() - stop_ms + 1U; /* +1: never 0 */
+    }
+    post_note(NOTE_ENDED, end_reason);
+    end_reason = 0U;
+  } else {
+    end_wait = COLD_REF_END_RETRY;
+  }
 }
 
 static void end_due(uint32_t reason)
@@ -413,6 +440,7 @@ void cold_ref_service(void)
   if (give_up_end) { give_up_end = false; end_due(END_GAVE_UP); }              /* E3 */
   /* E4: the operator's Stop/ABORT (or a reset) ended the flight; a later
    * brownout must not re-enable deployment against it. */
+  if (stop_kick) { stop_kick = false; end_wait = 0U; } /* a new Stop: try now */
   if (fc_recovery_abort_latched() || fc_recovery_requires_new_flight() || latched_end)
     end_due(END_STOP);
   if (end_reason) end_record();
@@ -437,6 +465,16 @@ static void sim_exercise_write(void)
 }
 #endif
 
+/* 100 ms, or less when the operator's Stop wakes the task. */
+static void wait_pass(void)
+{
+  ULONG got;
+  if (wake_ready)
+    (void)tx_event_flags_get(&wake, 1U, TX_OR_CLEAR, &got, TX_TIMER_TICKS_PER_SECOND / 10U);
+  else
+    tx_thread_sleep(TX_TIMER_TICKS_PER_SECOND / 10U);
+}
+
 static void cold_ref_thread_entry(ULONG input)
 {
   (void)input;
@@ -444,7 +482,7 @@ static void cold_ref_thread_entry(ULONG input)
   bool exercised = false;
 #endif
   for (;;) {
-    tx_thread_sleep(TX_TIMER_TICKS_PER_SECOND / 10U);
+    wait_pass();
 #ifdef SEDS_FIRMWARE_SIM_TEST
     if (!exercised && stored.state != COLD_REF_LAUNCHED && current() == Startup) {
       sim_exercise_write();
@@ -458,6 +496,7 @@ static void cold_ref_thread_entry(ULONG input)
 unsigned int create_cold_ref_thread(void *byte_pool)
 {
   CHAR *stack;
+  wake_ready = tx_event_flags_create(&wake, "ColdRefWake") == TX_SUCCESS;
   if (tx_byte_allocate((TX_BYTE_POOL *)byte_pool, (VOID **)&stack, COLD_REF_STACK_BYTES,
                        TX_NO_WAIT) != TX_SUCCESS)
     return TX_NO_MEMORY;
