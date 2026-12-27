@@ -23,8 +23,18 @@ uint32_t stub_resumed;
 int stub_admit_calls, stub_descent_calls, stub_resume_calls, stub_keep_calls, stub_retire_calls,
     stub_irq_depth;
 static const char *store_path;
+static char bkp_path[512];
+stub_pwr_t stub_pwr;
+stub_rcc_t stub_rcc;
+stub_tamp_t stub_tamp;
+static int stop_in_write; /* the operator's Stop arrives during this store write */
 static int fail_sets; /* this many store writes fail first (-1: all) */
 static int sets;
+
+/* The firmware's latch setter (cold_ref.c); weak here only so this glue
+ * still builds against a cold_ref.c without it (the fail-first check). */
+__attribute__((weak)) void cold_ref_stop_latch_locked(void) {}
+static void stub_stop(void);
 
 uint32_t now_ms(void) { return stub_now_ms; }
 void message(const char *text, bool important) { (void)important; fprintf(stderr, "%s\n", text); }
@@ -75,6 +85,8 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
 {
   if (key != COLD_REF_KEY || primask) return LAUNCHCORE_PERSIST_IO; /* never under the IRQ mask */
   ++sets;
+  if (stop_in_write && sets > stop_in_write) return LAUNCHCORE_PERSIST_IO; /* ENDED never lands */
+  if (stop_in_write && sets == stop_in_write) stub_stop();
   if (fail_sets < 0 || sets <= fail_sets) return LAUNCHCORE_PERSIST_IO;
   FILE *f = fopen(store_path, "wb");
   if (!f) return LAUNCHCORE_PERSIST_IO;
@@ -97,6 +109,17 @@ bool fc_recovery_admit_cold_resume(void)
 void fc_recovery_ota_reset_retire_locked(void) { ++stub_retire_calls; }
 /* An operator Stop/ABORT latches manual_stop and requires a new flight. */
 bool fc_recovery_abort_latched(void) { return stub_stopped; }
+/* fc_recovery_manual_stop_original_utc(): under the IRQ mask, the epoch
+ * advances, the admission ends, and the backup-domain latch is set. */
+static void stub_stop(void)
+{
+  const uint32_t mask = __get_PRIMASK(); __disable_irq();
+  ++epoch;
+  stub_admitted = false;
+  stub_stopped = true;
+  cold_ref_stop_latch_locked();
+  __set_PRIMASK(mask);
+}
 bool fc_recovery_requires_new_flight(void) { return stub_stopped; }
 void control_keep_baro_reference(void) { ++stub_keep_calls; }
 bool fc_gps_rail(float *lat, float *lon) { *lat = 43.0f; *lon = -78.8f; return true; }
@@ -148,6 +171,9 @@ static void report(void)
          (unsigned)g_conf, (unsigned)g_fc_cold_resumed, stub_admit_calls, stub_descent_calls,
          stub_resume_calls, stub_keep_calls, stub_retire_calls, baro_ref.ref, baro_ref.zero,
          baro_ref.frozen, stub_admitted, sv[0].alt, sv[0].vel, (unsigned)g_fc_cold_main_now);
+  printf("check=%u latch=%u cover=%u\n", (unsigned)g_cold_ref_check,
+         stub_tamp.BKP30R == UINT32_C(0x53544F50) ? 1U : stub_tamp.BKP30R ? 9U : 0U,
+         (unsigned)stub_tamp.BKP31R);
   uint8_t raw[COLD_REF_SIZE];
   size_t size = sizeof raw;
   cold_ref_record r;
@@ -164,6 +190,9 @@ int main(int argc, char **argv)
 {
   if (argc < 3) return 2;
   store_path = argv[1];
+  snprintf(bkp_path, sizeof bkp_path, "%s.bkp", store_path);
+  FILE *bf = fopen(bkp_path, "rb");
+  if (bf) { uint32_t b[2] = { 0, 0 }; if (fread(b, sizeof b, 1, bf) == 1) { stub_tamp.BKP30R = b[0]; stub_tamp.BKP31R = b[1]; } fclose(bf); }
   const char *c = argv[2];
   uint32_t reset_flags = 0U;
   const char *profile = "pad", *postinit_at = NULL;
@@ -183,6 +212,8 @@ int main(int argc, char **argv)
     else if (!strncmp(kv, "dur=", 4)) dur = atof(v);
     else if (!strncmp(kv, "postinit=", 9)) postinit_at = v;
     else if (!strncmp(kv, "admitted=", 9)) stub_admitted = atoi(v) != 0;
+    else if (!strncmp(kv, "latch=", 6)) { stub_tamp.BKP30R = UINT32_C(0x53544F50); stub_tamp.BKP31R = (uint32_t)atoi(v); }
+    else if (!strncmp(kv, "vbat=", 5)) { if (!atoi(v)) stub_tamp.BKP30R = stub_tamp.BKP31R = 0U; }
     else return 2;
   }
   baro_ref.ref = (float)P0;
@@ -223,8 +254,29 @@ int main(int argc, char **argv)
     stub_admitted = true;
     sm.flight = Launch;
     for (int k = 0; k < 5; ++k) cold_ref_service();
-    stub_stopped = true;
+    stub_stop();
     for (int k = 0; k < 5; ++k) cold_ref_service();
+  } else if (!strcmp(c, "abort_unwritten")) {
+    /* The ABORT, then power is lost before ENDED reaches flash: modelled by
+     * a store that refuses every write after the LAUNCHED one. */
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 5; ++k) cold_ref_service();
+    fail_sets = -1;
+    stub_stop();
+    for (int k = 0; k < 30; ++k) cold_ref_service();
+  } else if (!strcmp(c, "abort_in_write")) {
+    /* The ABORT arrives while the admitted flight's LAUNCHED write is in
+     * progress (after the store task saw the admission); ENDED never lands. */
+    stop_in_write = 1;
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 30; ++k) cold_ref_service();
+  } else if (!strcmp(c, "landed_only") || !strcmp(c, "postinit_only")) {
+    /* No admission this boot: Landed, or the operator's Postinit. */
+    if (c[0] == 'l') sm.flight = Landed;
+    else g_conf |= option(Postinit_Requested);
+    for (int k = 0; k < 30; ++k) cold_ref_service();
   } else if (!strcmp(c, "end_retry")) {
     /* Landed while the store refuses: ENDED is retried every
      * COLD_REF_END_RETRY passes, not every pass. */
@@ -255,5 +307,7 @@ int main(int argc, char **argv)
   }
   cold_ref_report(); /* the telemetry task's notes, to stderr */
   report();
+  bf = fopen(bkp_path, "wb");
+  if (bf) { const uint32_t b[2] = { stub_tamp.BKP30R, stub_tamp.BKP31R }; fwrite(b, sizeof b, 1, bf); fclose(bf); }
   return 0;
 }

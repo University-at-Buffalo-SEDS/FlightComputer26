@@ -4,6 +4,7 @@
 #include "flight_state_cache.h"
 #include "persistent_store.h"
 #include "board_recovery_floor.h"
+#include "cold_ref.h"
 #include <stddef.h>
 #ifdef TELEMETRY_ENABLED
 #include "ota_stream.h"
@@ -28,6 +29,8 @@ static volatile bool kf_stop;
  * can deliver one operator Abort more than once (retries, relays); every
  * copy carries the same original UTC and must not invalidate tickets again. */
 static volatile uint64_t latched_stop_source;
+/* cold_ref.c (cold_ref.h): the backup-domain ABORT latch, IRQ-masked. */
+void cold_ref_stop_latch_locked(void);
 
 static bool reset_active(void)
 {
@@ -132,6 +135,9 @@ void fc_recovery_manual_stop_original_utc(uint64_t source)
         __set_PRIMASK(mask);
         return;
     }
+    /* The backup-domain ABORT latch, before anything else: a brownout from
+     * here on still refuses a cold resume of this flight (cold_ref.h). */
+    cold_ref_stop_latch_locked();
     /* FIRST retained store: an IWDG at every subsequent crash point rejects
      * old checkpoint replay. The same guard serializes every pyro HIGH. */
     const bool sealed = fc_watchdog_hold_for_operator_reset();

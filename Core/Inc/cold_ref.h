@@ -19,8 +19,9 @@
  * Launch), from the lowest-priority task, about 0.1 s after the admission:
  * the Launch path itself is not changed. Rewritten ENDED when the FC
  * reaches Landed, when a Postinit is requested, when the operator's Stop or
- * a reset leaves the flight needing a new Launch, and when a cold boot's
- * check gives up: each only ever removes an enable. A torn write reads back as the
+ * a reset leaves the flight needing a new Launch, when a cold boot finds the
+ * operator's ABORT latch covering it, and when a cold boot's check gives up:
+ * each only ever removes an enable. A torn write reads back as the
  * previous record (the store's boot repair) or as damage: no enable.
  */
 #ifndef COLD_REF_H
@@ -72,6 +73,12 @@ extern volatile uint32_t g_fc_cold_resumed;   /* deployment re-enabled */
  * evaluator's next cycle fires the drogue, then the main. */
 extern volatile uint32_t g_fc_cold_main_now;
 
+/* The operator's ABORT latch (TAMP backup registers 30-31, docs/watchdog.md).
+ * fc_recovery_manual_stop_original_utc() sets it under the IRQ mask, first,
+ * for every newly admitted Stop; only a new admitted flight's LAUNCHED write
+ * clears it (cold_ref_service). While it covers the stored record, no cold
+ * boot arms or enables. */
+void cold_ref_stop_latch_locked(void);
 /* MAIN, store boot phase, before any task: read the record. */
 void cold_ref_boot_read(void);
 /* MAIN, after fc_watchdog_recovery_boot(): start the check on a cold boot

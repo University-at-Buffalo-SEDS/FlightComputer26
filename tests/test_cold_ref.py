@@ -167,7 +167,12 @@ class ColdRefGlueTests(unittest.TestCase):
 
     def setUp(self):
         self.store = Path(self.dir.name) / f'store-{self.id().rsplit(".", 1)[-1]}'
+        self.fresh()
+
+    def fresh(self):
+        """An erased store and an empty backup domain."""
         self.store.unlink(missing_ok=True)
+        self.store.with_name(self.store.name + '.bkp').unlink(missing_ok=True)
 
     def boot(self, case, *args):
         out = subprocess.run([str(self.exe), str(self.store), case, *args], capture_output=True,
@@ -207,7 +212,7 @@ class ColdRefGlueTests(unittest.TestCase):
     def test_landed_and_postinit_end_the_record(self):
         for case in ('landed', 'postinit'):
             with self.subTest(case=case):
-                self.store.unlink(missing_ok=True)
+                self.fresh()
                 v = self.boot(case)
                 self.assertEqual(v['writes'], 2)
                 self.assertEqual(v['record']['state'], ENDED)
@@ -226,6 +231,84 @@ class ColdRefGlueTests(unittest.TestCase):
         v = self.boot('fly', 'profile=drogue', 'dur=8')
         self.assertEqual((v['check'], v['cold'], v['admit']), (NONE, 0, 0))
 
+    # The operator's ABORT latch in the backup domain (2026-12-26, Rylan):
+    # no cold boot may re-enable automatic deployment after a Stop, even when
+    # ENDED never reaches flash. Each boot is a process; the TAMP backup
+    # registers live in a file beside the store, so they survive a reset
+    # unless fresh() or vbat=0 removes them (power lost without VBAT).
+
+    def test_abort_then_power_loss_before_ended_refuses(self):
+        v = self.boot('abort_unwritten')  # Launch (record 1), then the ABORT
+        self.assertEqual(v['record']['state'], LAUNCHED)  # ENDED never landed
+        self.assertEqual((v['latch'], v['cover']), (1, 2))
+        run = self.notes('fly', 'profile=drogue', 'dur=10')
+        v = parse(run.stdout)
+        self.assertEqual((v['check'], v['cold'], v['admit'], v['resume']), (NONE, 0, 0, 0))
+        self.assertIn('cold boot: operator ABORT latched; automatic deployment stays off',
+                      run.stderr)
+        # The flash record is brought into line: ENDED, by the same Stop reason.
+        self.assertEqual(v['record']['state'], ENDED)
+        self.assertIn('launch record ended: Stop or reset', run.stderr)
+        self.assertEqual(v['latch'], 1)
+
+    def test_abort_with_ended_written_refuses_on_both_paths(self):
+        v = self.boot('abort')
+        self.assertEqual((v['record']['state'], v['latch']), (ENDED, 1))
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10')
+        self.assertEqual((v['check'], v['cold'], v['admit']), (NONE, 0, 0))
+        # The ENDED record alone refuses too, with the latch lost (no VBAT);
+        # the latch alone over a LAUNCHED record is the test above.
+        self.fresh()
+        self.boot('abort')
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', 'vbat=0')
+        self.assertEqual((v['check'], v['cold'], v['latch']), (NONE, 0, 0))
+
+    def test_abort_during_the_launched_write_is_not_cleared_by_it(self):
+        # The Stop lands after the store task saw the admission and while it
+        # writes that flight's LAUNCHED: the write must not clear the latch.
+        v = self.boot('abort_in_write')
+        self.assertEqual((v['record']['state'], v['record']['seq']), (LAUNCHED, 1))
+        self.assertEqual((v['latch'], v['cover']), (1, 1))
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10')
+        self.assertEqual((v['check'], v['cold'], v['admit']), (NONE, 0, 0))
+
+    def test_a_new_flight_after_an_old_abort_resumes_again(self):
+        self.boot('abort_unwritten')
+        run = self.notes('launch')  # the next flight's admitted Launch
+        v = parse(run.stdout)
+        self.assertEqual((v['record']['state'], v['record']['seq']), (LAUNCHED, 2))
+        self.assertEqual((v['latch'], v['cover']), (0, 0))
+        v = self.boot('fly', 'profile=drogue', 'dur=10')
+        self.assertEqual((v['check'], v['cold']), (FALLING, 1))
+
+    def test_a_stale_latch_never_blocks_a_later_record(self):
+        # Bound to the record sequence: a latch covering only older records
+        # (power lost between a new flight's write and its clear) is ignored.
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', 'latch=0')
+        self.assertEqual((v['check'], v['cold'], v['latch']), (FALLING, 1, 1))
+        self.fresh()
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', 'latch=1')
+        self.assertEqual((v['check'], v['cold']), (NONE, 0))
+
+    def test_the_latch_survives_resets_and_clears_only_at_a_new_flight(self):
+        self.boot('abort_unwritten')
+        for case, args in (('boot', ()), ('boot', ()), ('landed_only', ()),
+                           ('postinit_only', ()), ('kalman_start', ()),
+                           ('fly', ('profile=pad',)),
+                           ('launch', ('fail=-1',))):
+            with self.subTest(case=case, args=args):
+                v = self.boot(case, *args)
+                self.assertEqual((v['latch'], v['cover']), (1, 2))
+        # A cold check that gives up (a stale latch, so the check runs) keeps it.
+        self.fresh()
+        self.launched()
+        v = self.boot('fly', 'profile=pad', 'latch=0')
+        self.assertEqual((v['check'], v['latch'], v['cover']), (GIVE_UP, 1, 0))
+        # Only a new admitted flight's LAUNCHED write clears it.
+        self.assertEqual(self.boot('launch')['latch'], 0)
+
     def test_ended_retry_is_rate_limited(self):
         run = self.notes('end_retry')
         sets = int(re.search(r'sets=(\d+)', run.stdout).group(1))
@@ -242,7 +325,7 @@ class ColdRefGlueTests(unittest.TestCase):
         err = self.notes('landed', 'unix=0').stderr
         self.assertIn('launch record at boot: LAUNCHED time baro gps pad', err)
         self.assertIn('launch record ended: landed', err)
-        self.store.unlink()
+        self.fresh()
         err = self.notes('launch', 'unix=0').stderr
         self.assertIn('launch record written: NO-TIME baro gps pad (no locked network time', err)
         err = self.notes('abort').stderr
@@ -282,7 +365,7 @@ class ColdRefGlueTests(unittest.TestCase):
         # whether the boot was below it or reached it during the check.
         for profile, expected in (('low', 1), ('reach', 1), ('above', 0), ('drogue', 0)):
             with self.subTest(profile=profile):
-                self.store.unlink(missing_ok=True)
+                self.fresh()
                 self.launched()
                 v = self.boot('fly_only', f'profile={profile}', 'dur=10')
                 self.assertEqual((v['check'], v['flight'], v['mainnow']), (FALLING, APOGEE, expected))
@@ -314,7 +397,7 @@ class ColdRefGlueTests(unittest.TestCase):
         }
         for name, args in cases.items():
             with self.subTest(case=name):
-                self.store.unlink(missing_ok=True)
+                self.fresh()
                 self.launched()
                 v = self.boot('fly_only', 'profile=drogue', 'dur=10', *args)
                 self.assertEqual((v['check'], v['cold'], v['admit'], v['resume']), (NONE, 0, 0, 0))
@@ -341,7 +424,7 @@ class ColdRefGlueTests(unittest.TestCase):
     def test_no_or_old_time_never_enables(self):
         for unix in (0, NOW + DAY_MS + 1, NOW - 61000):
             with self.subTest(unix=unix):
-                self.store.unlink(missing_ok=True)
+                self.fresh()
                 self.launched()
                 v = self.boot('fly', 'profile=drogue', f'unix={unix}')
                 self.assertEqual((v['check'], v['why'], v['cold']), (GIVE_UP, 7, 0))
@@ -358,6 +441,56 @@ class ColdRefGlueTests(unittest.TestCase):
         v = self.boot('launch', 'resumed=1')
         self.assertEqual(v['writes'], 0)
         self.assertEqual(v['record']['seq'], 1)
+
+
+
+class AbortLatchSourceTests(unittest.TestCase):
+    """Where the backup-domain ABORT latch is set and cleared (cold_ref.c,
+    fc_recovery_owner.c; docs/watchdog.md "The ABORT latch")."""
+
+    def test_set_first_in_the_stop_setter_under_the_irq_mask(self):
+        owner = (SRC / 'fc_recovery_owner.c').read_text()
+        body = owner[owner.index('void fc_recovery_manual_stop_original_utc('):]
+        body = body[:body.index('\n}\n')]
+        self.assertEqual(body.count('cold_ref_stop_latch_locked();'), 1)
+        self.assertLess(body.index('__disable_irq();'), body.index('cold_ref_stop_latch_locked();'))
+        self.assertLess(body.index('cold_ref_stop_latch_locked();'),
+                        body.index('fc_watchdog_hold_for_operator_reset()'))
+        self.assertLess(body.index('cold_ref_stop_latch_locked();'), body.index('advance_epoch();'))
+        # Nowhere else in the FC sets or clears it.
+        for path in sorted(SRC.glob('*.c')):
+            text = path.read_text(errors='replace')
+            if path.name not in ('cold_ref.c', 'fc_recovery_owner.c'):
+                self.assertNotIn('cold_ref_stop_latch_locked', text, path.name)
+                self.assertNotRegex(text, r'TAMP->BKP\d+R', path.name)
+
+    def test_write_access_before_every_backup_register_access(self):
+        cold = (SRC / 'cold_ref.c').read_text()
+        for name in ('void cold_ref_stop_latch_locked(', 'static bool stop_latched(',
+                     'static void stop_latch_new_flight('):
+            with self.subTest(function=name):
+                body = cold[cold.index(name):]
+                body = body[:body.index('\n}\n')]
+                self.assertLess(body.index('backup_access();'), body.index('TAMP->'))
+        access = cold[cold.index('static inline void backup_access('):]
+        access = access[:access.index('\n}\n')]
+        self.assertIn('PWR->DBPCR |= PWR_DBPCR_DBP;', access)
+        self.assertIn('RCC->APB3ENR |= RCC_APB3ENR_RTCAPBEN;', access)
+
+    def test_one_clear_point_a_new_flights_launched_write(self):
+        cold = (SRC / 'cold_ref.c').read_text()
+        self.assertEqual(len(re.findall(r'TAMP->BKP30R = 0U', cold)), 1)
+        self.assertEqual(cold.count('stop_latch_new_flight(admitted_epoch);'), 1)
+        service = cold[cold.index('void cold_ref_service(void)'):]
+        write = service.index('written = write_record(&r);')
+        clear = service.index('stop_latch_new_flight(admitted_epoch);')
+        self.assertLess(service.index('const uint32_t admitted_epoch = fc_recovery_epoch();'),
+                        service.index('const bool admitted = fc_recovery_flight_is_admitted();'))
+        self.assertLess(write, clear)
+        self.assertLess(clear - service.index('if (written) {', write), 200)
+        sim = cold[cold.index('static void sim_exercise_write(void)'):]
+        sim = sim[:sim.index('\n}\n')]
+        self.assertNotIn('stop_latch', sim)
 
 
 if __name__ == '__main__':

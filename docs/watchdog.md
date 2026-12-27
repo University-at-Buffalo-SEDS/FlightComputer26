@@ -212,8 +212,9 @@ locked GPS altitude and position, and a state:
   nothing.
 - `ENDED`: written at Landed..Recovery, at a Postinit request, when the
   operator's Stop/ABORT (manual stop) or a reset leaves the flight needing a
-  new Launch, and when a cold boot's check gives up. Each only ever removes
-  an enable. A refused `ENDED` write is retried once a second until it lands
+  new Launch, when a cold boot finds the operator's ABORT latch covering the
+  record, and when a cold boot's check gives up. Each only ever removes an
+  enable. A refused `ENDED` write is retried once a second until it lands
   or the next flight's `LAUNCHED` replaces it.
 
 The write stalls Sensor and Estimator while bank 2 is busy (row 800;
@@ -261,12 +262,54 @@ the pad: a landing on higher ground), the power switched off before Landed,
 and a pad scrub that ends with neither a Stop/ABORT nor a Postinit. After any
 of them request Postinit (it ends the record) before the avionics travel.
 
+### The ABORT latch
+
+An `ENDED` write takes up to a second or more (a refused write retries once a
+second), so a brownout right after the operator's Stop/ABORT could leave the
+stopped flight's `LAUNCHED` record behind. The Stop therefore also sets a
+latch in the backup domain, which no reset clears:
+
+- TAMP backup registers 30 (`0x53544F50`, `STOP`) and 31 (the highest record
+  sequence the Stop covers: the stored record's + 1, so a `LAUNCHED` write in
+  progress for an admission before the Stop is covered too; never lowered).
+  No other FC or LaunchCore code uses the TAMP backup registers; the RTC the
+  watchdog resume clock uses shares the domain, not the registers, and
+  nothing resets the backup domain.
+- Set first in `fc_recovery_manual_stop_original_utc()`, under the IRQ mask,
+  for every newly admitted Stop (a duplicate of the same Stop and a retired
+  command set nothing new). Backup-domain write access (`PWR_DBPCR.DBP`) and
+  the RTC/TAMP bus clock are switched on right before every access, so no
+  earlier boot step is relied on. The owner's Stop handling and the frozen
+  Launch functions are unchanged (`tests/test_cold_boot_launch_guard.py`).
+- While it covers the stored record, the cold boot does not arm
+  (`cold boot: operator ABORT latched; automatic deployment stays off`) and
+  ends the record (`launch record ended: Stop or reset`); `enable()` refuses
+  it too. A record with a higher sequence than the latch (a later flight) is
+  not blocked by it.
+- Cleared at one point only: the store task's `LAUNCHED` write for a newly
+  admitted flight, and only when the owner epoch is the one the task saw
+  with that admission. Every Stop advances the epoch, so a Stop that arrives
+  during that write keeps the latch (which covers the record being written).
+  Nothing else clears it: not Landed, not Postinit, not a cold check that
+  gives up, not an `ENDED` write, not a Startup reset (it never deletes the
+  record either), not a boot.
+
+It survives a system reset, an IWDG reset and a brownout (BOR) reset while
+VDD or VBAT keeps the backup domain powered. The residual: with no VBAT, a
+full VDD loss clears it, and only the flash path applies (the `ENDED` record,
+if it landed). Whether the FC's VBAT pin is wired to a backup source is a
+bench/schematic item. A tamper event would also erase it (no tamper input is
+configured). The Renode H5 platform models no TAMP, so the latch is tested on
+the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
+ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
+old ABORT, a stale latch, survival across resets and every non-clearing path).
+
 ### Who is checked
 
 Only a boot with no IWDG reset flag (a watchdog reset resumes or is refused by
 its own path, and a refused resume gets nothing), no watchdog resume, actuation
-allowed, and a stored `LAUNCHED` record with a pad pressure. Everything else
-starts as before.
+allowed, a stored `LAUNCHED` record with a pad pressure, and no operator ABORT
+latch covering that record. Everything else starts as before.
 
 ### The rule
 
@@ -406,6 +449,8 @@ periodic traffic does not change (no BOARD_HEALTH field):
   pressure`);
 - per end: `launch record ended:` `landed`, `Postinit`, `cold-boot check gave
   up` or `Stop or reset`;
+- at a cold boot the operator's ABORT latch refuses: `cold boot: operator
+  ABORT latched; automatic deployment stays off`;
 - `launch record not written (store refused)` after the tenth failed try.
 
 ### Bench checks
@@ -419,6 +464,8 @@ Still to be measured on hardware:
 - time to a locked network time after a cold boot: it must lock well within
   the 30 s check (no time, no enable);
 - the barometer's real output period (the rule counts 20 samples per 1 s);
+- whether VBAT is wired to a backup source (schematic, then a bench Stop,
+  power off, power on: the latch still set means it is);
 - the main (MSP) stack's low-water mark: fill `_end`..`_estack` at boot (or
   scan it with the debugger after a flight-like run with CAN, SD and sensor
   traffic); 20.0 KB is left for interrupts.

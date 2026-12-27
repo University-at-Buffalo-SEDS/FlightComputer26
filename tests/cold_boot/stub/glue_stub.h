@@ -82,4 +82,21 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
 
 /* telemetry.h */
 uint64_t telemetry_locked_unix_ms(uint32_t max_error_us);
+
+/* The backup domain the operator's ABORT latch uses (cold_ref.c): only the
+ * registers it touches. The glue keeps the TAMP backup registers in a file
+ * beside the store, so they survive a "reset" (the next process) unless the
+ * test removes it (a full power loss without VBAT). */
+typedef struct { volatile uint32_t DBPCR; } stub_pwr_t;
+typedef struct { volatile uint32_t APB3ENR; } stub_rcc_t;
+typedef struct { volatile uint32_t BKP30R, BKP31R; } stub_tamp_t;
+extern stub_pwr_t stub_pwr;
+extern stub_rcc_t stub_rcc;
+extern stub_tamp_t stub_tamp;
+#define PWR (&stub_pwr)
+#define RCC (&stub_rcc)
+#define TAMP (&stub_tamp)
+#define PWR_DBPCR_DBP (1U << 0)
+#define RCC_APB3ENR_RTCAPBEN (1U << 21)
+static inline void __DSB(void) {}
 #endif

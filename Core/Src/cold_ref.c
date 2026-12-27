@@ -37,6 +37,7 @@ static cold_ref_record stored;
 static cold_boot_rule check;
 static volatile bool check_recent;  /* store task -> acquisition */
 static volatile bool give_up_end;   /* acquisition -> store task (E3) */
+static volatile bool latched_end;   /* boot arm -> store task (E4 after a reset) */
 static uint32_t last_fix_ms;
 TX_THREAD cold_ref_thread;
 
@@ -47,7 +48,7 @@ void control_keep_baro_reference(void);
  * telemetry task (cold_ref_report(); never from the store task, whose stack
  * has no room for the router). Single producer (boot, then the store task),
  * single consumer; a full ring drops the newest. */
-enum { NOTE_BOOT = 1, NOTE_WRITTEN, NOTE_ENDED, NOTE_FAILED };
+enum { NOTE_BOOT = 1, NOTE_WRITTEN, NOTE_ENDED, NOTE_FAILED, NOTE_LATCHED };
 enum { END_LANDED = 1, END_POSTINIT, END_GAVE_UP, END_STOP };
 #define NOTE_RING 4U
 static volatile uint32_t notes[NOTE_RING];
@@ -66,6 +67,60 @@ static void set_stored(const cold_ref_record *r)
 {
   stored = *r;
   g_cold_ref_state = r->state;
+}
+
+/* The operator's ABORT latch (docs/watchdog.md, "The ABORT latch"): TAMP
+ * backup registers 30 (STOP_MAGIC) and 31 (the highest record sequence the
+ * Stop covers). The backup domain keeps them through a system, watchdog or
+ * brownout reset while VDD or VBAT holds it, so a Stop whose ENDED never
+ * reached flash still refuses a cold resume. No other FC or LaunchCore code
+ * uses the TAMP backup registers. Write access (DBP) and the RTC/TAMP bus
+ * clock are switched on here before every access, whatever ran before. */
+#define STOP_MAGIC UINT32_C(0x53544F50) /* 'STOP' */
+
+static inline void backup_access(void)
+{
+  PWR->DBPCR |= PWR_DBPCR_DBP;
+  RCC->APB3ENR |= RCC_APB3ENR_RTCAPBEN;
+  (void)RCC->APB3ENR;
+  __DSB();
+}
+
+/* fc_recovery_manual_stop_original_utc(), under the IRQ mask, at once: the
+ * Stop covers the stored record and the next one (an admission before this
+ * Stop whose LAUNCHED write may still be in progress). Never lowered. */
+void cold_ref_stop_latch_locked(void)
+{
+  backup_access();
+  uint32_t cover = stored.seq + 1U;
+  if (TAMP->BKP30R == STOP_MAGIC && TAMP->BKP31R > cover) cover = TAMP->BKP31R;
+  TAMP->BKP31R = cover;
+  __DSB();
+  TAMP->BKP30R = STOP_MAGIC;
+  __DSB();
+}
+
+/* A record the latch covers: no cold resume of it. */
+static bool stop_latched(const cold_ref_record *r)
+{
+  backup_access();
+  return TAMP->BKP30R == STOP_MAGIC && r->seq <= TAMP->BKP31R;
+}
+
+/* The only clear: a new flight's LAUNCHED record was written for an
+ * admission the store task saw at owner epoch admitted_epoch. Every Stop
+ * advances the epoch, so a Stop after that admission (during the write)
+ * keeps the latch, which already covers this record. */
+static void stop_latch_new_flight(uint32_t admitted_epoch)
+{
+  const uint32_t mask = __get_PRIMASK(); __disable_irq();
+  if (fc_recovery_epoch() == admitted_epoch && fc_recovery_flight_is_admitted()) {
+    backup_access();
+    TAMP->BKP30R = 0U;
+    __DSB();
+    TAMP->BKP31R = 0U;
+  }
+  __set_PRIMASK(mask);
 }
 
 void cold_ref_boot_read(void)
@@ -91,6 +146,12 @@ void cold_ref_boot_arm(uint32_t reset_flags)
    * refused resume never gets automatic deployment (2026-12-26). */
   if (reset_flags & RCC_RSR_IWDGRSTF) return;
   if (g_fc_watchdog_resumed || !fc_watchdog_can_actuate() || !cold_ref_enabling(&stored)) return;
+  if (stop_latched(&stored)) {
+    /* The operator stopped this flight before the reset: end it in flash too. */
+    latched_end = true;
+    post_note(NOTE_LATCHED, 0U);
+    return;
+  }
   const cold_boot_ref ref = {
     .p0_pa = stored.p0_pa,
     .gps_ground_m = stored.gps_ground_m,
@@ -113,7 +174,8 @@ static bool enable(uint8_t verdict)
   const fu32 conf = load(&g_conf, Acq);
   const bool idle = current() == Startup &&
                     !(conf & (option(Launch_Requested) | option(Postinit_Requested)));
-  if (!idle || !fc_watchdog_can_actuate() || !fc_recovery_admit_cold_resume()) {
+  if (!idle || !fc_watchdog_can_actuate() || stop_latched(&stored) ||
+      !fc_recovery_admit_cold_resume()) {
     __set_PRIMASK(mask);
     thread_comm_estimator_leave();
     return false;
@@ -194,7 +256,10 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
   } else {
     g_cold_ref_check = COLD_BOOT_GIVE_UP;
     give_up_end = true;
-    message(id "cold boot: airborne but a hold refused it; automatic deployment stays off", true);
+    message(stop_latched(&stored)
+                ? id "cold boot: operator ABORT latched; automatic deployment stays off"
+                : id "cold boot: airborne but a hold refused it; automatic deployment stays off",
+            true);
   }
 }
 
@@ -225,6 +290,8 @@ void cold_ref_report(void)
       snprintf(text, sizeof text, id "launch record ended: %s",
                reason == END_LANDED ? "landed" : reason == END_POSTINIT ? "Postinit"
                : reason == END_GAVE_UP ? "cold-boot check gave up" : "Stop or reset");
+    } else if (kind == NOTE_LATCHED) {
+      snprintf(text, sizeof text, id "cold boot: operator ABORT latched; automatic deployment stays off");
     } else {
       snprintf(text, sizeof text, id "launch record not written (store refused): no cold resume this flight");
     }
@@ -318,6 +385,7 @@ void cold_ref_service(void)
   if (cold && !cold_seen) written = true;
   cold_seen = cold;
 
+  const uint32_t admitted_epoch = fc_recovery_epoch(); /* before the admission check */
   const bool admitted = fc_recovery_flight_is_admitted();
   if (!admitted) { written = false; tries = 0U; }
   else if (!written && tries < COLD_REF_WRITE_TRIES) {
@@ -328,6 +396,8 @@ void cold_ref_service(void)
     if (written) {
       end_reason = 0U; /* the new flight's record supersedes any due end */
       end_wait = 0U;
+      latched_end = false;
+      stop_latch_new_flight(admitted_epoch);
       post_note(NOTE_WRITTEN, 0U);
     } else if (tries == COLD_REF_WRITE_TRIES) {
       post_note(NOTE_FAILED, 0U);
@@ -343,7 +413,8 @@ void cold_ref_service(void)
   if (give_up_end) { give_up_end = false; end_due(END_GAVE_UP); }              /* E3 */
   /* E4: the operator's Stop/ABORT (or a reset) ended the flight; a later
    * brownout must not re-enable deployment against it. */
-  if (fc_recovery_abort_latched() || fc_recovery_requires_new_flight()) end_due(END_STOP);
+  if (fc_recovery_abort_latched() || fc_recovery_requires_new_flight() || latched_end)
+    end_due(END_STOP);
   if (end_reason) end_record();
 }
 
