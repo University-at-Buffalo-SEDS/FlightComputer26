@@ -48,6 +48,14 @@ TX_THREAD cold_ref_thread;
 static TX_EVENT_FLAGS_GROUP wake;
 static volatile bool wake_ready, stop_kick, stop_timed;
 static volatile uint32_t stop_ms;
+/* The station's Aborted (cold_ref_station_aborted): the newest stamp, until
+ * the telemetry task can place it by the locked network clock, then whether
+ * it is after this record's Launch. Telemetry task only, but station_aborted,
+ * read by enable() on the acquisition task. */
+static uint16_t aborted_epoch;
+static uint64_t aborted_stamp;
+static bool aborted_pending;
+static volatile bool station_aborted;
 
 void control_keep_baro_reference(void);
 
@@ -193,7 +201,7 @@ static bool enable(uint8_t verdict)
   const fu32 conf = load(&g_conf, Acq);
   const bool idle = current() == Startup &&
                     !(conf & (option(Launch_Requested) | option(Postinit_Requested)));
-  if (!idle || !fc_watchdog_can_actuate() || stop_latched(&stored) ||
+  if (!idle || !fc_watchdog_can_actuate() || stop_latched(&stored) || station_aborted ||
       !fc_recovery_admit_cold_resume()) {
     __set_PRIMASK(mask);
     thread_comm_estimator_leave();
@@ -277,14 +285,34 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
     give_up_end = true;
     message(stop_latched(&stored)
                 ? id "cold boot: operator ABORT latched; automatic deployment stays off"
+            : station_aborted
+                ? id "cold boot: station shows the operator's ABORT after this Launch; automatic deployment stays off"
                 : id "cold boot: airborne but a hold refused it; automatic deployment stays off",
             true);
   }
 }
 
+void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
+{
+  aborted_epoch = time_epoch;
+  aborted_stamp = stamp_ms;
+  aborted_pending = true;
+}
+
 /* Telemetry task: send the pending notes as critical messages. */
 void cold_ref_report(void)
 {
+#ifdef TELEMETRY_ENABLED
+  /* Only while the check is pending, and only a stamp after this record's
+   * Launch (less the slack the record's own time trails the admission by). */
+  if (aborted_pending && cold_boot_pending(&check) && (stored.flags & COLD_REF_F_TIME)) {
+    const int after = telemetry_stamp_after(aborted_epoch, aborted_stamp,
+                                            stored.unix_ms - COLD_REF_ABORT_SLACK_MS,
+                                            COLD_REF_TIME_ERR_US);
+    if (after >= 0) aborted_pending = false;
+    if (after > 0) station_aborted = true;
+  }
+#endif
   while (note_tail != note_head) {
     const uint32_t n = notes[note_tail % NOTE_RING];
     __asm volatile("" ::: "memory");

@@ -83,6 +83,15 @@ void cold_ref_stop_latch_locked(void);
 /* The same setter, after it released the IRQ mask: wake the store task so
  * the Stop's ENDED write is tried at once (no flash work in the caller). */
 void cold_ref_stop_wake(void);
+/* flight_state_cache.c persist_update, through sensor_thread.c's
+ * flight_state_cache_apply_network_update (telemetry task): an authorized,
+ * in-order station FLIGHT_STATE write of Aborted (15), with its original
+ * station stamp (a reply to the FC's own post-boot GET keeps it). While a
+ * cold boot's check is pending and the stamp is after this record's Launch
+ * by the network clock, the enable refuses. Never revokes an enable. */
+void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms);
+#define COLD_REF_ABORT_SLACK_MS 2000ULL /* the record's time trails the admission */
+
 /* MAIN, store boot phase, before any task: read the record. */
 void cold_ref_boot_read(void);
 /* MAIN, after fc_watchdog_recovery_boot(): start the check on a cold boot

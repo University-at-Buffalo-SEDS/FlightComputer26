@@ -90,6 +90,8 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
 
 /* telemetry.h */
 uint64_t telemetry_locked_unix_ms(uint32_t max_error_us);
+int telemetry_stamp_after(uint16_t time_epoch, uint64_t stamp_ms, uint64_t since_unix_ms,
+                          uint32_t max_error_us);
 
 /* The backup domain the operator's ABORT latch uses (cold_ref.c): only the
  * registers it touches. The glue keeps the TAMP backup registers in a file

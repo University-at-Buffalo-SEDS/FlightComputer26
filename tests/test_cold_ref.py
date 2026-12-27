@@ -332,6 +332,42 @@ class ColdRefGlueTests(unittest.TestCase):
         self.assertEqual(v['record']['state'], ENDED)
         self.assertEqual(v['ended_after'], 0)
 
+    # The station's Aborted (2026-12-26, Rylan): the FC's own post-boot GET
+    # of the managed FLIGHT_STATE brings it, with the station's original
+    # stamp; refuse-only, never waited for, never revoking an enable.
+
+    def test_station_aborted_after_the_launch_refuses(self):
+        self.launched()
+        run = self.notes('fly_only', 'profile=drogue', 'dur=10', f'aborted={NOW + 5000}',
+                         'aborted_at=0.5')
+        v = parse(run.stdout)
+        self.assertEqual((v['check'], v['cold'], v['resume']), (GIVE_UP, 0, 0))
+        self.assertIn("cold boot: station shows the operator's ABORT after this Launch", run.stderr)
+
+    def test_station_aborted_before_the_launch_is_ignored(self):
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', f'aborted={NOW - 60000}',
+                      'aborted_at=0.5')
+        self.assertEqual((v['check'], v['cold']), (FALLING, 1))
+        # Within the slack the record's own time trails the admission by, it counts.
+        self.fresh()
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', f'aborted={NOW - 1000}',
+                      'aborted_at=0.5')
+        self.assertEqual((v['check'], v['cold']), (GIVE_UP, 0))
+
+    def test_no_station_reply_has_no_effect(self):
+        self.launched()
+        base = self.boot('fly_only', 'profile=drogue', 'dur=10')
+        self.assertEqual((base['check'], base['cold']), (FALLING, 1))
+
+    def test_a_late_station_aborted_never_revokes_an_enable(self):
+        self.launched()
+        v = self.boot('fly_only', 'profile=drogue', 'dur=10', f'aborted={NOW + 5000}',
+                      'aborted_at=9.5')
+        self.assertEqual((v['check'], v['cold'], v['admitted']), (FALLING, 1, 1))
+        self.assertEqual(v['flight'], APOGEE)
+
     def test_ended_retry_is_rate_limited(self):
         run = self.notes('end_retry')
         sets = int(re.search(r'sets=(\d+)', run.stdout).group(1))
@@ -465,6 +501,76 @@ class ColdRefGlueTests(unittest.TestCase):
         self.assertEqual(v['writes'], 0)
         self.assertEqual(v['record']['seq'], 1)
 
+
+
+class StationAbortedIngressTests(unittest.TestCase):
+    """flight_state_cache.c persist_update (frozen, unchanged) hands only an
+    authorized, in-order station write to sensor_thread.c's
+    flight_state_cache_apply_network_update, which passes an Aborted (15) to
+    cold_ref.c with its original stamp."""
+
+    def test_only_an_authorized_aborted_reaches_the_cold_check(self):
+        from router_lifecycle_fixture import function
+        cache = (SRC / 'flight_state_cache.c').read_text()
+        sensor = (SRC / 'sensor_thread.c').read_text()
+        code = r"""
+#include <assert.h>
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef int SedsResult;
+enum { SEDS_OK = 0, SEDS_HANDLER_ERROR = -9, SEDS_DT_FLIGHT_STATE = 3 };
+typedef struct { unsigned ty; const char *sender; size_t sender_len; uint64_t timestamp;
+                 const uint8_t *payload; size_t payload_len; uint16_t time_epoch; } SedsPacketView;
+typedef enum { LAUNCHCORE_PERSIST_OK = 0 } launchcore_persist_status_t;
+#ifndef NULL
+#define NULL ((void *)0)
+#endif
+#define FLIGHT_STATE_PERSIST_KEY 1u
+static volatile uint32_t g_flight_state_cache_errors, g_reliable_refusal_count,
+    g_flight_state_writes_out_of_order, g_flight_state_retired_received,
+    g_flight_state_cache_value, g_flight_state_cache_updates, g_flight_state_cache_writes;
+static bool g_has_value, g_network_value_seen, g_persist_ready = true;
+static uint8_t g_persisted_state = 0xFF;
+static bool authorized;
+static unsigned hooks; static uint16_t hook_epoch; static uint64_t hook_stamp;
+static int network_flight_state(uint8_t v) { return v <= 16U ? v : -1; }
+static SedsResult clear_managed_cache(void) { return SEDS_OK; }
+static uint8_t board_recovery_managed_update_allowed(const SedsPacketView *p) { (void)p; return authorized; }
+static bool flight_state_cache_order(const SedsPacketView *p, bool remember) { (void)p; (void)remember; return false; }
+static SedsResult implicit_postinit(const uint8_t *d, size_t n) { (void)d; (void)n; return SEDS_OK; }
+static launchcore_persist_status_t persistent_store_set(uint32_t k, const void *v, size_t n)
+{ (void)k; (void)v; (void)n; return LAUNCHCORE_PERSIST_OK; }
+static void cold_ref_station_aborted(uint16_t e, uint64_t s) { ++hooks; hook_epoch = e; hook_stamp = s; }
+SedsResult flight_state_cache_apply_network_update(const SedsPacketView *packet);
+""" + function(sensor, 'flight_state_cache_apply_network_update') + function(cache, 'persist_update') + r"""
+int main(void) {
+  uint8_t v = 15U;
+  SedsPacketView p = { SEDS_DT_FLIGHT_STATE, "XX", 2, 1767000005000ULL, &v, 1, 3 };
+  authorized = false; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 0U);
+  authorized = true; v = 7U; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 0U);
+  v = 15U; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 1U);
+  assert(hook_epoch == 3U && hook_stamp == 1767000005000ULL);
+  return 0;
+}
+"""
+        with tempfile.TemporaryDirectory() as d:
+            exe = Path(d) / 'ingress'
+            build = subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                                    '-Wno-unused-function', '-fsanitize=address,undefined',
+                                    '-x', 'c', '-', '-o', str(exe)],
+                                   input=code, text=True, capture_output=True)
+            self.assertEqual(build.returncode, 0, build.stderr)
+            run = subprocess.run([str(exe)], capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_the_hook_is_outside_the_frozen_persist_update(self):
+        cache = (SRC / 'flight_state_cache.c').read_text()
+        self.assertNotIn('cold_ref_station_aborted', cache)
+        cold = (SRC / 'cold_ref.c').read_text()
+        self.assertRegex(cold, r'\nvoid cold_ref_station_aborted\(uint16_t time_epoch, uint64_t stamp_ms\)\n\{')
+        # Read only by enable(); nothing after an enable consults it.
+        self.assertEqual(cold.count('station_aborted ||'), 1)
 
 
 class AbortLatchSourceTests(unittest.TestCase):

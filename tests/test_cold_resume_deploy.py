@@ -42,6 +42,7 @@ static volatile bool latched_end;
 enum { NOTE_LATCHED = 5 };
 static void post_note(uint32_t kind, uint32_t reason) { (void)kind; (void)reason; }
 static bool stop_latched(const cold_ref_record *r) { (void)r; return false; }
+static volatile bool station_aborted; /* no station Aborted here */
 typedef struct { int unused; } cold_thread;
 static cold_thread estimator_thread;
 static int resumes;

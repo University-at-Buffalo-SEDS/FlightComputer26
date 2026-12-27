@@ -37,6 +37,15 @@ static int sets;
 __attribute__((weak)) void cold_ref_stop_latch_locked(void) {}
 __attribute__((weak)) void cold_ref_stop_wake(void) {}
 __attribute__((weak)) volatile uint32_t g_cold_ref_stop_end_ms;
+__attribute__((weak)) void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
+{
+  (void)time_epoch; (void)stamp_ms;
+}
+/* The station's Aborted, as flight_state_cache.c's persist_update hands it
+ * over (authorized, in order): stamp in network Unix ms, epoch 0; delivered
+ * at aborted_at s into a fly. */
+static uint64_t aborted_stamp;
+static double aborted_at = -1.0;
 /* The store task's own loop, run for a bounded number of waits. */
 static void (*thread_entry)(ULONG);
 static jmp_buf loop_exit;
@@ -98,6 +107,13 @@ bool fc_watchdog_can_actuate(void) { return stub_can_actuate; }
 uint64_t telemetry_locked_unix_ms(uint32_t max_error_us)
 {
   return max_error_us == COLD_REF_TIME_ERR_US ? stub_unix_ms : 0ULL;
+}
+/* One time base (epoch 0) and no steps: the stamp is network Unix ms. */
+int telemetry_stamp_after(uint16_t time_epoch, uint64_t stamp_ms, uint64_t since_unix_ms,
+                          uint32_t max_error_us)
+{
+  if (!telemetry_locked_unix_ms(max_error_us) || time_epoch != 0U) return -1;
+  return stamp_ms > since_unix_ms ? 1 : 0;
 }
 
 launchcore_persist_status_t persistent_store_get(uint32_t key, void *value, size_t *value_size)
@@ -192,6 +208,7 @@ static void fly(const char *profile, double dur, const char *postinit_at)
     stub_now_ms = 1000U + ms;
     const double t = ms / 1000.0;
     if (t_postinit >= 0.0 && t >= t_postinit) g_conf |= option(Postinit_Requested);
+    if (aborted_at >= 0.0 && t >= aborted_at) { cold_ref_station_aborted(0U, aborted_stamp); aborted_at = -1.0; }
     double h = 0.0, g = 1.0;
     if (!strcmp(profile, "drogue")) h = 900.0 - 25.0 * t;
     else if (!strcmp(profile, "low")) h = 440.0 - 25.0 * t;    /* below the main */
@@ -203,6 +220,7 @@ static void fly(const char *profile, double dur, const char *postinit_at)
     if (ms % 40U == 0U) p = (float)(pressure_at(h) + 2.0 * noise());
     if (cold_ref_check_pending()) cold_ref_check_step(a, p);
     if (ms % 100U == 0U) cold_ref_service();
+    if (ms % 20U == 0U) cold_ref_report(); /* the telemetry task's loop */
   }
 }
 
@@ -258,6 +276,8 @@ int main(int argc, char **argv)
     else if (!strncmp(kv, "postinit=", 9)) postinit_at = v;
     else if (!strncmp(kv, "admitted=", 9)) stub_admitted = atoi(v) != 0;
     else if (!strncmp(kv, "latch=", 6)) { stub_tamp.BKP30R = UINT32_C(0x53544F50); stub_tamp.BKP31R = (uint32_t)atoi(v); }
+    else if (!strncmp(kv, "aborted=", 8)) aborted_stamp = strtoull(v, NULL, 10);
+    else if (!strncmp(kv, "aborted_at=", 11)) aborted_at = atof(v);
     else if (!strncmp(kv, "vbat=", 5)) { if (!atoi(v)) stub_tamp.BKP30R = stub_tamp.BKP31R = 0U; }
     else return 2;
   }

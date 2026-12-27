@@ -60,6 +60,11 @@ uint64_t telemetry_now_ms(void);
 uint64_t telemetry_unix_ms(void);
 uint64_t telemetry_unix_s(void);
 uint64_t telemetry_locked_unix_ms(uint32_t max_error_us);
+/* Whether a packet stamp (time_epoch, ms) is later than since_unix_ms by the
+ * locked network clock, across the time steps the router remembers: 1 yes,
+ * 0 no (or an older epoch it cannot translate), -1 not known yet. */
+int telemetry_stamp_after(uint16_t time_epoch, uint64_t stamp_ms, uint64_t since_unix_ms,
+                          uint32_t max_error_us);
 uint8_t telemetry_unix_is_valid(void);
 
 void telemetry_set_unix_time_ms(uint64_t unix_ms);

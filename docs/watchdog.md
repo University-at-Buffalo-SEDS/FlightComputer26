@@ -324,7 +324,33 @@ remaining window from the Stop to `ENDED` in flash, estimated for the
   next pass.
 
 `g_cold_ref_stop_end_ms` holds the measured Stop-to-`ENDED` time (ms, +1)
-of the last Stop. The Renode H5 platform models no TAMP, so the latch is tested on
+of the last Stop.
+
+A third, network check: after the operator's ABORT the station publishes
+`FLIGHT_STATE` Aborted (15). After a boot the FC already asks for the
+managed `FLIGHT_STATE` once discovery is up (`flight_state_cache_poll`, no
+new traffic), and the reply keeps the station's original stamp. The frozen
+`persist_update` passes only an authorized, in-order write to
+`flight_state_cache_apply_network_update` (sensor_thread.c), which hands an
+Aborted to `cold_ref_station_aborted()`. While the cold check is pending,
+the telemetry task places that stamp by the locked network clock
+(`telemetry_stamp_after`, through `seds_router_network_stamp_age_ms`, so
+time steps are handled); an Aborted after the record's Launch time (less
+2 s: the record's time trails the admission by up to 1 s) makes `enable()`
+refuse (`cold boot: station shows the operator's ABORT after this Launch;
+automatic deployment stays off`). It is refuse-only and never waited for:
+no station, a station in any other state, an Aborted from before this
+Launch, or a reply after the verdict changes nothing, and an Aborted that
+arrives after an enable does not revoke it. The persisted `FLIGHT_STATE`
+(key `FSTE`) is not used: it has no Launch-time binding.
+
+In plain words, after the operator's ABORT a cold boot can still re-enable
+automatic deployment only if all of these happen: the power is lost
+completely (not just a brownout) within the few milliseconds (about 2-4 ms,
+up to about 30 ms when the store compacts) before `ENDED` reaches flash;
+and the station either never saw or published the Aborted, or its reply to
+the FC's request does not arrive before the cold check's verdict; and the
+vehicle passes the airborne rule. The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
 old ABORT, a stale latch, survival across resets and every non-clearing path,
@@ -476,7 +502,9 @@ periodic traffic does not change (no BOARD_HEALTH field):
 - per end: `launch record ended:` `landed`, `Postinit`, `cold-boot check gave
   up` or `Stop or reset`;
 - at a cold boot the operator's ABORT latch refuses: `cold boot: operator
-  ABORT latched; automatic deployment stays off`;
+  ABORT latched; automatic deployment stays off`; or the station's Aborted
+  does: `cold boot: station shows the operator's ABORT after this Launch;
+  automatic deployment stays off`;
 - `launch record not written (store refused)` after the tenth failed try.
 
 ### Bench checks

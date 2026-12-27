@@ -474,6 +474,26 @@ uint64_t telemetry_locked_unix_ms(uint32_t max_error_us) {
 #endif
 }
 
+int telemetry_stamp_after(uint16_t time_epoch, uint64_t stamp_ms, uint64_t since_unix_ms,
+                          uint32_t max_error_us) {
+#ifdef TELEMETRY_ENABLED
+  const uint64_t now = telemetry_locked_unix_ms(max_error_us);
+  if (!now || stamp_ms == 0U || stamp_ms == UINT64_MAX) return -1;
+  if (!telemetry_router_enter()) return -1;
+  uint8_t kind = 3U;
+  int64_t age = 0;
+  const bool ok = g_router.r && seds_router_network_stamp_age_ms(g_router.r, time_epoch, stamp_ms,
+                                                                 &kind, &age) == SEDS_OK;
+  if (!telemetry_router_leave() || !ok || kind == 3U) return -1;
+  if (kind == 1U) return 1; /* a newer time base than this clock: later than any record */
+  if (kind == 2U) return 0; /* older than every step remembered */
+  return (int64_t)now - age > (int64_t)since_unix_ms ? 1 : 0;
+#else
+  (void)time_epoch; (void)stamp_ms; (void)since_unix_ms; (void)max_error_us;
+  return -1;
+#endif
+}
+
 uint64_t telemetry_unix_s(void) { return telemetry_unix_ms() / 1000ULL; }
 
 uint8_t telemetry_unix_is_valid(void) { return telemetry_unix_ms() != 0ULL ? 1U : 0U; }

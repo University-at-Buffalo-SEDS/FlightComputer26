@@ -29,8 +29,11 @@ typedef uint32_t fc_msg;
 enum { SEDS_OK=0, SEDS_ERR=-1, SEDS_HANDLER_ERROR=-9, SEDS_IO=-5,
  SEDS_DT_FLIGHT_STATE=23, TX_SUCCESS=0, TX_NO_WAIT=0,
  G_Idle=1, G_Armed=6, G_Aborted=15, Postinit=1, Postinit_Signal=100 };
-typedef struct { unsigned ty; const uint8_t *payload; size_t payload_len; } SedsPacketView;
-static int queue_result, queued, current_state;
+typedef struct { unsigned ty; const uint8_t *payload; size_t payload_len; uint64_t timestamp;
+ uint16_t time_epoch; } SedsPacketView;
+static int queue_result, queued, current_state, aborted_seen;
+/* cold_ref.c: the station's Aborted for a cold boot's check (test_cold_ref.py). */
+static void cold_ref_station_aborted(uint16_t e, uint64_t s){(void)e;(void)s;aborted_seen++;}
 static uint32_t g_conf, epoch=1;
 static bool held;
 static uint32_t fc_recovery_epoch(void){return epoch;}
@@ -46,8 +49,9 @@ static int thread_comm_send(fc_msg message, int wait) {
 }
 """ + body + r"""
 int main(void) {
+ (void)&cold_ref_station_aborted; /* unused by the negative control */
  uint8_t value=G_Armed;
- SedsPacketView p={SEDS_DT_FLIGHT_STATE,&value,1};
+ SedsPacketView p={SEDS_DT_FLIGHT_STATE,&value,1,0,0};
  assert(flight_state_cache_apply_network_update(&p)==SEDS_OK && queued==1);
  assert(flight_state_cache_apply_network_update(&p)==SEDS_OK && queued==1);
  value=G_Idle; assert(flight_state_cache_apply_network_update(&p)==SEDS_OK && queued==1);
