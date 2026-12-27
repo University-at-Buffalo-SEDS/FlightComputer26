@@ -412,8 +412,12 @@ void cold_ref_service(void)
   if (cold && !cold_seen) written = true;
   cold_seen = cold;
 
-  const uint32_t admitted_epoch = fc_recovery_epoch(); /* before the admission check */
+  /* The epoch and the admission in one snapshot: an admission between two
+   * separate reads would leave the latch uncleared by this flight's write. */
+  const uint32_t mask = __get_PRIMASK(); __disable_irq();
+  const uint32_t admitted_epoch = fc_recovery_epoch();
   const bool admitted = fc_recovery_flight_is_admitted();
+  __set_PRIMASK(mask);
   if (!admitted) { written = false; tries = 0U; }
   else if (!written && tries < COLD_REF_WRITE_TRIES) {
     cold_ref_record r;

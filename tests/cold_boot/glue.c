@@ -132,7 +132,16 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
 
 /* fc_recovery_owner.c boundaries */
 static uint32_t epoch = 7U;
-uint32_t fc_recovery_epoch(void) { return epoch; }
+/* A station Launch admitted by a higher-priority task the first time the
+ * store task reads the epoch outside the IRQ mask (it cannot run inside). */
+static bool preempt_launch;
+static void admit_launch(void) { preempt_launch = false; ++epoch; stub_admitted = true; }
+uint32_t fc_recovery_epoch(void)
+{
+  const uint32_t e = epoch;
+  if (preempt_launch && !primask && !stub_admitted) admit_launch();
+  return e;
+}
 bool fc_recovery_flight_is_admitted(void) { return stub_admitted; }
 bool fc_recovery_admit_cold_resume(void)
 {
@@ -326,6 +335,15 @@ int main(int argc, char **argv)
     run_task(3);
     printf("check=%u ended_after=%d stop_end=%u\n", (unsigned)g_cold_ref_check,
            (int)(last_set_ms - stop_at), (unsigned)g_cold_ref_stop_end_ms);
+  } else if (!strcmp(c, "launch_preempt")) {
+    /* A new flight after an old ABORT, its admission landing between the
+     * store task's epoch and admission reads if they are not one snapshot. */
+    preempt_launch = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 5; ++k) {
+      cold_ref_service();
+      if (preempt_launch) admit_launch(); /* between passes instead */
+    }
   } else if (!strcmp(c, "landed_only") || !strcmp(c, "postinit_only")) {
     /* No admission this boot: Landed, or the operator's Postinit. */
     if (c[0] == 'l') sm.flight = Landed;

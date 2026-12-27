@@ -281,6 +281,14 @@ class ColdRefGlueTests(unittest.TestCase):
         v = self.boot('fly', 'profile=drogue', 'dur=10')
         self.assertEqual((v['check'], v['cold']), (FALLING, 1))
 
+    def test_an_admission_between_two_reads_still_clears_the_latch(self):
+        # Review L1: the epoch and the admission are one snapshot, so a Launch
+        # admitted in between cannot leave the latch uncleared by its write.
+        self.boot('abort_unwritten')
+        v = self.boot('launch_preempt')
+        self.assertEqual((v['record']['state'], v['record']['seq']), (LAUNCHED, 2))
+        self.assertEqual((v['latch'], v['cover']), (0, 0))
+
     def test_a_stale_latch_never_blocks_a_later_record(self):
         # Bound to the record sequence: a latch covering only older records
         # (power lost between a new flight's write and its clear) is ignored.
