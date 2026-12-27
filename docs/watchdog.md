@@ -168,7 +168,12 @@ the launch record's `LAUNCHED` and `ENDED`: 640 B once, 1280 B reserved),
 so none of them compacts in flight. It never runs once the FC has been past
 Armed, until the FC is back in Startup (a reset, or the operator's Startup
 reset after a Stop, after which a new Launch may be admitted and the next
-Postinit reserves again): an operator Kalman stop that returns the FC to
+Postinit reserves again), and never while the vehicle may be in the air by
+the launch record (`cold_ref_flight_open()`: a `LAUNCHED` record not yet
+ended, a cold boot's check pending, a cold-resumed flight), whatever the
+network state restored from flash says after a reset in flight; an entry
+seen then is kept for when the record ends. An operator Kalman stop that
+returns the FC to
 Postinit in flight (`fc_recovery_control_kf_stopped`) does not run it. Only
 the telemetry thread runs it; the control thread only changes the flight
 state. A failure is counted (`g_pad_compact_failures`,
@@ -334,10 +339,15 @@ of the last Stop.
 A third, network check: after the operator's ABORT the station publishes
 `FLIGHT_STATE` Aborted (15). After a boot the FC already asks for the
 managed `FLIGHT_STATE` once discovery is up (`flight_state_cache_poll`, no
-new traffic), and the reply keeps the station's original stamp. The frozen
-`persist_update` passes only an authorized, in-order write to
-`flight_state_cache_apply_network_update` (sensor_thread.c), which hands an
-Aborted to `cold_ref_station_aborted()`. While the cold check is pending,
+new traffic), and the reply keeps the station's original stamp. The
+registered callback (`station_update`, flight_state_cache.c) hands an
+Aborted from the GS or the RRLS (the sender check the manual Stop uses) to
+`cold_ref_station_aborted()` before it calls the frozen `persist_update`.
+It takes no 15 s freshness gate: while the recovery floor is active,
+`persist_update` drops a station write more than 15 s old, and the reply
+keeps the original stamp, so an Aborted pressed more than 15 s before the
+reply would never get there; the record-time binding below replaces
+freshness for this refuse-only use. While the cold check is pending,
 the telemetry task places that stamp by the locked network clock
 (`telemetry_stamp_after`, through `seds_router_network_stamp_age_ms`, so
 time steps are handled); an Aborted after the record's Launch time (less
@@ -353,9 +363,14 @@ In plain words, after the operator's ABORT a cold boot can still re-enable
 automatic deployment only if all of these happen: the power is lost
 completely (not just a brownout) within the few milliseconds (about 2-4 ms,
 up to about 30 ms when the store compacts) before `ENDED` reaches flash;
-and the station either never saw or published the Aborted, or its reply to
-the FC's request does not arrive before the cold check's verdict; and the
-vehicle passes the airborne rule. The Renode H5 platform models no TAMP, so the latch is tested on
+and the station's Aborted does not reach the FC before the cold check's
+verdict; and the vehicle passes the airborne rule. Be honest about the
+second condition: the verdict often comes 1-3 s after the first barometer
+sample, which can be before the FC has found the network, locked its time
+and had the station's reply, so in practice the station check refuses only
+when the verdict takes longer (a slow or noisy descent) or the network is
+quick. The first condition is the one that matters: a full power loss
+inside a few milliseconds of the ABORT. The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
 old ABORT, a stale latch, survival across resets and every non-clearing path,

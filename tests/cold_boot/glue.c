@@ -234,6 +234,7 @@ static void report(void)
          (unsigned)g_conf, (unsigned)g_fc_cold_resumed, stub_admit_calls, stub_descent_calls,
          stub_resume_calls, stub_keep_calls, stub_retire_calls, baro_ref.ref, baro_ref.zero,
          baro_ref.frozen, stub_admitted, sv[0].alt, sv[0].vel, (unsigned)g_fc_cold_main_now);
+  printf("check=%u open=%d\n", (unsigned)g_cold_ref_check, (int)cold_ref_flight_open());
   printf("check=%u latch=%u cover=%u\n", (unsigned)g_cold_ref_check,
          stub_tamp.BKP30R == UINT32_C(0x53544F50) ? 1U : stub_tamp.BKP30R ? 9U : 0U,
          (unsigned)stub_tamp.BKP31R);

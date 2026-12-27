@@ -50,8 +50,10 @@ static volatile bool wake_ready, stop_kick, stop_timed;
 static volatile uint32_t stop_ms;
 /* The station's Aborted (cold_ref_station_aborted): the newest stamp, until
  * the telemetry task can place it by the locked network clock, then whether
- * it is after this record's Launch. Telemetry task only, but station_aborted,
- * read by enable() on the acquisition task. */
+ * it is after this record's Launch. aborted_epoch, aborted_stamp and
+ * aborted_pending are written and read by the telemetry task only (the
+ * FLIGHT_STATE callback and cold_ref_report), so they need no guard;
+ * station_aborted is also read by enable() on the acquisition task. */
 static uint16_t aborted_epoch;
 static uint64_t aborted_stamp;
 static bool aborted_pending;
@@ -296,7 +298,12 @@ void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
 {
   aborted_epoch = time_epoch;
   aborted_stamp = stamp_ms;
-  aborted_pending = true;
+  aborted_pending = true; /* last: the stamp is complete when this is seen */
+}
+
+bool cold_ref_flight_open(void)
+{
+  return stored.state == COLD_REF_LAUNCHED || cold_boot_pending(&check) || g_fc_cold_resumed != 0U;
 }
 
 /* Telemetry task: send the pending notes as critical messages. */

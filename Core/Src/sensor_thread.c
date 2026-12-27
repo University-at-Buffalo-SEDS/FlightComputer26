@@ -550,10 +550,6 @@ SedsResult flight_state_cache_apply_network_update(const SedsPacketView *packet)
 {
   if (packet == NULL || packet->ty != SEDS_DT_FLIGHT_STATE)
     return SEDS_HANDLER_ERROR;
-  /* persist_update calls this only for an authorized, in-order write: the
-   * station's Aborted, with its original stamp, for a cold boot's check. */
-  if (packet->payload != NULL && packet->payload_len == 1U && packet->payload[0] == 15U)
-    cold_ref_station_aborted(packet->time_epoch, packet->timestamp);
   return implicit_postinit(packet->payload, packet->payload_len);
 }
 

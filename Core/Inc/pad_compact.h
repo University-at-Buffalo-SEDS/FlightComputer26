@@ -11,8 +11,11 @@
  * in flight. Never once the FC has been past Armed, until it is back in
  * Startup (a reset, or the operator's Startup reset after a Stop, which lets
  * a new Launch be admitted): an operator Kalman stop that returns the FC to
- * Postinit in flight does not run it. The control thread never calls it: it only changes the flight
- * state, which the telemetry thread observes.
+ * Postinit in flight does not run it. Never while the vehicle may be in the
+ * air by the launch record (cold_ref_flight_open(): a LAUNCHED record not
+ * yet ended, a cold boot's check, a cold-resumed flight), whatever the
+ * restored network state says after a reset. The control thread never calls
+ * it: it only changes the flight state, which the telemetry thread observes.
  *
  * A failure is counted and logged, nothing else: Postinit, Armed and Launch
  * are neither blocked nor delayed, and the result does not change store

@@ -325,6 +325,15 @@ class ColdRefGlueTests(unittest.TestCase):
         self.assertEqual(v['record']['state'], ENDED)
         self.assertEqual((v['ended_after'], v['stop_end']), (0, 1))
 
+    def test_the_flight_is_open_for_pad_compaction_while_it_may_be_airborne(self):
+        # Review S1: pad compaction asks cold_ref_flight_open().
+        self.assertEqual(self.boot('boot')['open'], 0)               # no record
+        self.assertEqual(self.boot('launch')['open'], 1)             # LAUNCHED
+        self.assertEqual(self.boot('boot')['open'], 1)               # its cold check pending
+        v = self.boot('fly', 'profile=drogue', 'dur=10')             # cold-resumed, then landed
+        self.assertEqual((v['record']['state'], v['open']), (ENDED, 1))
+        self.assertEqual(self.boot('boot')['open'], 0)               # ended: the pad again
+
     def test_the_stop_timing_never_carries_into_a_later_flight(self):
         # Review L2: a Stop with no LAUNCHED record, then a new flight ended
         # by a reset (not a Stop): g_cold_ref_stop_end_ms stays unset.
@@ -511,53 +520,77 @@ class ColdRefGlueTests(unittest.TestCase):
 
 
 class StationAbortedIngressTests(unittest.TestCase):
-    """flight_state_cache.c persist_update (frozen, unchanged) hands only an
-    authorized, in-order station write to sensor_thread.c's
-    flight_state_cache_apply_network_update, which passes an Aborted (15) to
-    cold_ref.c with its original stamp."""
+    """flight_state_cache.c's FLIGHT_STATE callback hands a station Aborted
+    (15) to cold_ref.c before the frozen persist_update, with the manual
+    Stop's sender check (GS or RRLS) and no 15 s freshness gate. The real
+    board_recovery_transport.c checks run against a modelled network clock;
+    only the SDK sender match and the store edges are stubbed."""
 
-    def test_only_an_authorized_aborted_reaches_the_cold_check(self):
+    def test_an_old_aborted_still_reaches_the_cold_check_and_a_stranger_never(self):
         from router_lifecycle_fixture import function
+        from network_stamp_model import header, model
         cache = (SRC / 'flight_state_cache.c').read_text()
-        sensor = (SRC / 'sensor_thread.c').read_text()
+        transport = (SRC / 'board_recovery_transport.c').read_text()
         code = r"""
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 typedef int SedsResult;
+typedef struct SedsRouter SedsRouter;
+struct SedsRouter { int unused; };
 enum { SEDS_OK = 0, SEDS_HANDLER_ERROR = -9, SEDS_DT_FLIGHT_STATE = 3 };
 typedef struct { unsigned ty; const char *sender; size_t sender_len; uint64_t timestamp;
                  const uint8_t *payload; size_t payload_len; uint16_t time_epoch; } SedsPacketView;
 typedef enum { LAUNCHCORE_PERSIST_OK = 0 } launchcore_persist_status_t;
-#ifndef NULL
-#define NULL ((void *)0)
-#endif
 #define FLIGHT_STATE_PERSIST_KEY 1u
+""" + header() + r"""
+static uint64_t now_ms = 1767000100000ULL;
+""" + model('now_ms', storage='static') + r"""
+static SedsRouter router;
+static SedsRouter *recovery_router = &router, *g_cache_router = &router;
 static volatile uint32_t g_flight_state_cache_errors, g_reliable_refusal_count,
     g_flight_state_writes_out_of_order, g_flight_state_retired_received,
     g_flight_state_cache_value, g_flight_state_cache_updates, g_flight_state_cache_writes;
 static bool g_has_value, g_network_value_seen, g_persist_ready = true;
 static uint8_t g_persisted_state = 0xFF;
-static bool authorized;
-static unsigned hooks; static uint16_t hook_epoch; static uint64_t hook_stamp;
+static unsigned hooks; static uint64_t hook_stamp;
+/* The SDK's station match: the name itself (aliases are the SDK's test). */
+static bool seds_router_sender_matches_station(SedsRouter *r, const char *s, size_t n,
+                                               const char *o, size_t on)
+{ (void)r; return s && n == on && !memcmp(s, o, n); }
+static bool persistent_store_controls_ready(void) { return true; }
+static bool board_recovery_floor_is_healthy(void) { return true; }
+static bool board_recovery_floor_active(void) { return true; }   /* the recovery floor is set */
+static bool board_recovery_command_time_allowed(uint64_t key) { return key != 0U; }
 static int network_flight_state(uint8_t v) { return v <= 16U ? v : -1; }
 static SedsResult clear_managed_cache(void) { return SEDS_OK; }
-static uint8_t board_recovery_managed_update_allowed(const SedsPacketView *p) { (void)p; return authorized; }
-static bool flight_state_cache_order(const SedsPacketView *p, bool remember) { (void)p; (void)remember; return false; }
-static SedsResult implicit_postinit(const uint8_t *d, size_t n) { (void)d; (void)n; return SEDS_OK; }
+static bool flight_state_cache_order(const SedsPacketView *p, bool r) { (void)p; (void)r; return false; }
+static SedsResult flight_state_cache_apply_network_update(const SedsPacketView *p) { (void)p; return SEDS_OK; }
 static launchcore_persist_status_t persistent_store_set(uint32_t k, const void *v, size_t n)
 { (void)k; (void)v; (void)n; return LAUNCHCORE_PERSIST_OK; }
-static void cold_ref_station_aborted(uint16_t e, uint64_t s) { ++hooks; hook_epoch = e; hook_stamp = s; }
-SedsResult flight_state_cache_apply_network_update(const SedsPacketView *packet);
-""" + function(sensor, 'flight_state_cache_apply_network_update') + function(cache, 'persist_update') + r"""
+static void cold_ref_station_aborted(uint16_t e, uint64_t s) { (void)e; ++hooks; hook_stamp = s; }
+uint8_t board_recovery_managed_update_allowed(const SedsPacketView *packet);
+""" + "\n".join(function(transport, n) for n in (
+            'authorized_owner', 'authorized_primary', 'board_recovery_manual_stop_source_allowed',
+            'board_recovery_stamp_fresh', 'board_recovery_command_is_stale',
+            'board_recovery_managed_update_allowed')) + "\n" + \
+            function(cache, 'persist_update') + "\n" + function(cache, 'station_update') + r"""
 int main(void) {
   uint8_t v = 15U;
-  SedsPacketView p = { SEDS_DT_FLIGHT_STATE, "XX", 2, 1767000005000ULL, &v, 1, 3 };
-  authorized = false; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 0U);
-  authorized = true; v = 7U; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 0U);
-  v = 15U; assert(persist_update(&p, NULL) == SEDS_OK && hooks == 1U);
-  assert(hook_epoch == 3U && hook_stamp == 1767000005000ULL);
+  /* The station's Aborted 20 s ago: a reply to the FC's GET keeps that stamp. */
+  SedsPacketView p = { SEDS_DT_FLIGHT_STATE, "GS", 2, now_ms - 20000U, &v, 1, 0 };
+  assert(!board_recovery_managed_update_allowed(&p));          /* too old for persist_update */
+  assert(station_update(&p, NULL) == SEDS_OK && hooks == 1U && hook_stamp == now_ms - 20000U);
+  assert(g_flight_state_cache_value == 0U);                    /* and not applied there */
+  p.sender = "RRLS"; p.sender_len = 4;                          /* the RRLS, fresh */
+  p.timestamp = now_ms - 1000U;
+  assert(station_update(&p, NULL) == SEDS_OK && hooks == 2U && g_flight_state_cache_value == 15U);
+  p.sender = "XX"; p.sender_len = 2;                            /* any other sender */
+  assert(station_update(&p, NULL) == SEDS_OK && hooks == 2U);
+  p.sender = "GS"; p.sender_len = 2; v = 1U;                    /* another state */
+  assert(station_update(&p, NULL) == SEDS_OK && hooks == 2U);
   return 0;
 }
 """
@@ -571,9 +604,12 @@ int main(void) {
             run = subprocess.run([str(exe)], capture_output=True, text=True)
             self.assertEqual(run.returncode, 0, run.stderr)
 
-    def test_the_hook_is_outside_the_frozen_persist_update(self):
+    def test_the_callback_is_registered_and_the_frozen_function_untouched(self):
         cache = (SRC / 'flight_state_cache.c').read_text()
-        self.assertNotIn('cold_ref_station_aborted', cache)
+        self.assertIn('SEDS_DT_FLIGHT_STATE, station_update, NULL);', cache)
+        body = cache[cache.index('static SedsResult persist_update(const SedsPacketView *packet, void *user)\n{'):]
+        body = body[:body.index('\n}\n')]
+        self.assertNotIn('cold_ref_station_aborted', body)
         cold = (SRC / 'cold_ref.c').read_text()
         self.assertRegex(cold, r'\nvoid cold_ref_station_aborted\(uint16_t time_epoch, uint64_t stamp_ms\)\n\{')
         # Read only by enable(); nothing after an enable consults it.

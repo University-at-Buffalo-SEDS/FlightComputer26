@@ -67,6 +67,21 @@ flight_state_cache_apply_network_update(const SedsPacketView *packet)
     return SEDS_OK;
 }
 
+/* cold_ref.c and board_recovery_transport.c own these; isolated harnesses
+ * keep the no-op and the strict (never authorized) default. */
+__attribute__((weak)) void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
+{
+    (void)time_epoch;
+    (void)stamp_ms;
+}
+__attribute__((weak)) uint8_t
+board_recovery_manual_stop_source_allowed(SedsRouter *router, const SedsPacketView *packet)
+{
+    (void)router;
+    (void)packet;
+    return 0U;
+}
+
 
 #endif /* TELEMETRY_ENABLED */
 
@@ -255,6 +270,22 @@ static SedsResult persist_update(const SedsPacketView *packet, void *user)
     return SEDS_OK;
 }
 
+/* The registered callback. A station Aborted (15) from the GS or the RRLS,
+ * the identity the operator's manual Stop is checked by, goes to a cold
+ * boot's check first, with its original stamp: refuse-only, and bound to the
+ * launch record's time there, so it takes no 15 s freshness gate (the
+ * frozen persist_update below drops a station write older than 15 s while
+ * the recovery floor is active, and a reply to the FC's GET keeps the
+ * station's original stamp). Then the unchanged persist_update. */
+static SedsResult station_update(const SedsPacketView *packet, void *user)
+{
+    if (packet != NULL && packet->ty == SEDS_DT_FLIGHT_STATE && packet->payload != NULL &&
+        packet->payload_len == 1U && packet->payload[0] == 15U && g_cache_router != NULL &&
+        board_recovery_manual_stop_source_allowed(g_cache_router, packet))
+        cold_ref_station_aborted(packet->time_epoch, packet->timestamp);
+    return persist_update(packet, user);
+}
+
 SedsResult flight_state_cache_init(SedsRouter *router)
 {
     if (router == NULL) return SEDS_BAD_ARG;
@@ -266,7 +297,7 @@ SedsResult flight_state_cache_init(SedsRouter *router)
         router, SEDS_DT_FLIGHT_STATE, true, false);
     if (result != SEDS_OK) { ++g_flight_state_cache_errors; return result; }
     result = seds_router_on_network_variable_update(
-        router, SEDS_DT_FLIGHT_STATE, persist_update, NULL);
+        router, SEDS_DT_FLIGHT_STATE, station_update, NULL);
     if (result != SEDS_OK) { ++g_flight_state_cache_errors; return result; }
     g_cache_router = router;
     g_last_refresh_ms = HAL_GetTick();

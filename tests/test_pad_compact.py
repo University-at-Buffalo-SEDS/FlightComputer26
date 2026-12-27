@@ -73,6 +73,9 @@ launchcore_persist_status_t persistent_store_reserve(uint32_t min_free, bool *co
     return s;
 }
 bool pad_compact_on_telemetry_thread(void) { return on_telemetry != 0u; }
+/* cold_ref.c: the vehicle may be in the air by the launch record. */
+static bool flight_open;
+bool cold_ref_flight_open(void) { return flight_open; }
 void pad_compact_report_failure(uint32_t status) { (void)status; ++reports; }
 
 static void set(uint32_t key, const void *v, size_t n) {
@@ -226,6 +229,36 @@ int main(int argc, char **argv) {
         assert(flight() == 0u);                          /* its writes, LAUNCHED/ENDED too: no erase */
         return 0;
     }
+    if (!strcmp(argv[1], "cold_boot")) {
+        /* A reset in flight: Startup, the network FLIGHT_STATE restored from
+         * flash still Armed, a LAUNCHED record (its cold check pending). The
+         * first pass sees "entered" Armed: no reserve in the air. */
+        nearly_full(); flight_open = true;
+        pad_compact_on_state(STARTUP, N_ARMED);
+        pad_compact_on_state(STARTUP, N_ARMED);
+        assert(g_pad_compact_runs == 0u && erases == 0u);
+        /* Landed and the record ended: the kept entry runs on the ground. */
+        flight_open = false;
+        pad_compact_on_state(STARTUP, N_ARMED);
+        assert(g_pad_compact_runs == 1u);
+        return 0;
+    }
+    if (!strcmp(argv[1], "stop_reset_airborne")) {
+        /* Launch, the operator's Stop and a Startup reset in the air, the
+         * Stop's ENDED not yet in flash: a network Fill or Armed or a
+         * Postinit then must not reserve. */
+        nearly_full();
+        pad_compact_on_state(POSTINIT, N_ARMED); pad_compact_on_state(ARMED, N_ARMED);
+        flight_open = true;                               /* LAUNCHED written */
+        pad_compact_on_state(LAUNCH, N_LAUNCH); pad_compact_on_state(ASCENT, N_IN_FLIGHT);
+        assert(g_pad_compact_runs == 1u);
+        erases = 0;
+        pad_compact_on_state(STARTUP, N_IDLE);            /* the Startup reset */
+        pad_compact_on_state(STARTUP, N_FILL);
+        pad_compact_on_state(POSTINIT, N_ARMED);
+        assert(g_pad_compact_runs == 1u && erases == 0u);
+        return 0;
+    }
     if (!strcmp(argv[1], "wrong_thread")) {
         nearly_full(); on_telemetry = 0u;
         pad_compact_on_state(POSTINIT, N_IDLE);
@@ -271,8 +304,8 @@ class PadCompactTests(unittest.TestCase):
                             str(ROOT / 'Core/Src/pad_compact.c'), str(d / 'main.c'),
                             str(lc / 'bootloader/src/persist.c'), str(lc / 'bootloader/src/storage.c'),
                             str(lc / 'bootloader/src/crc32.c'), '-o', str(exe)], check=True)
-            for case in ('flight', 'reentry', 'scrubs', 'after_launch', 'relaunch', 'wrong_thread',
-                         'failure'):
+            for case in ('flight', 'reentry', 'scrubs', 'after_launch', 'relaunch', 'cold_boot',
+                         'stop_reset_airborne', 'wrong_thread', 'failure'):
                 with self.subTest(case=case):
                     subprocess.run([str(exe), case], check=True)
 
