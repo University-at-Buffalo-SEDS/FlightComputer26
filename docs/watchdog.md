@@ -231,8 +231,15 @@ liftoff. A torn write reads back as the previous record or as no record.
 The store task's stack is 6 KB (`COLD_REF_STACK_BYTES`). Measured at the LTO
 link with `-fstack-usage -fcallgraph-info`: 2048 B on its deepest path (the
 write's verify read), 1624 B through a compaction, `persistent_store_set`
-alone 1736 B; with exception frames about 2.3 KB, so 6 KB is about 2.6x. The
-task never sends a message itself (the router's frames would not fit); its
+alone 1736 B; with exception frames about 2.3 KB, so 6 KB is about 2.6x
+(on LaunchCore 3d24b6c the write path is 1896 B static). The task never sends
+a message (the router's send frames would not fit). It does query the router
+twice under `telemetry_mu` for locked network time
+(`telemetry_locked_unix_ms`: the time-sync status and, when locked, the
+network time), about 1.5 KB from the call by the disassembly, under the write
+path. The simulator never has locked time in its single-board stages, so its
+probe does not cover that second query; a real Launch with locked time on the
+bench does. Its
 low-water mark is `g_cold_ref_stack_free_min`, checked by the simulator's
 `cold_ref_stack_remaining` probe (at least 2048 B left). The simulated
 station never admits a Launch, so simulator builds (`SEDS_FIRMWARE_SIM_TEST`)
@@ -407,7 +414,8 @@ Still to be measured on hardware:
 
 - the store write's stall, normal and compacting (row 800/810);
 - the store task's stack: `g_cold_ref_stack_free_min` after a run with a
-  compaction (expect about 3.7 KB left of 6 KB);
+  compaction and after a real Launch with locked network time (expect about
+  3.7 KB left of 6 KB);
 - time to a locked network time after a cold boot: it must lock well within
   the 30 s check (no time, no enable);
 - the barometer's real output period (the rule counts 20 samples per 1 s);

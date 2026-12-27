@@ -107,7 +107,7 @@ class ThreadStackBudget(unittest.TestCase):
                                ("cold_ref_thread", "g_cold_ref_stack_free_min")):
             with self.subTest(symbol=symbol):
                 self.assertIn(f"stack_sample_fill(&{thread}, &{symbol})", telemetry)
-                if thread != "cold_ref_thread":  # never a router caller
+                if thread != "cold_ref_thread":  # router queries only, never a send
                     self.assertIn(f"thread == &{thread}", telemetry)
                 self.assertGreaterEqual(probes[symbol].get("minimum", 0), 2048)
 

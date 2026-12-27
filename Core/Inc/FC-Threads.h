@@ -77,15 +77,21 @@ UINT create_estimator_thread(TX_BYTE_POOL *);
  * 0.1 s after a station Launch's admission, ENDED at Landed, Postinit or a
  * cold boot's give-up) never preempt acquisition or evaluation. */
 #define COLD_REF_PRIORITY 6
-/* Measured (-fstack-usage -fcallgraph-info=su on the LTO link, 2026-12-26):
- * the deepest static path is the store's verify read during a write, 2048 B
- * from the thread entry (thread entry 56, end_record 64, write_record 72,
- * persistent_store_set 40, set_strict 16, write_value 416, verify_write
- * 288, get_strict 424, select 96, scan 352, next 48, erased 56, read_data
- * 120); compaction is 1624 B. Plus the FPU exception frame and the ThreadX
- * context, about 2.3 KB: 6 KB leaves 2.6x. No SEDSnet router call runs
- * here (its frames need 12 KB). g_cold_ref_stack_free_min reports the
- * low-water mark (telemetry.c; sim/board.json). */
+/* Measured (-fstack-usage -fcallgraph-info=su on the LTO link, 2026-12-26;
+ * re-measured on LaunchCore 3d24b6c): the deepest static path is a store
+ * write, 1896 B from the thread entry (thread entry 56, write_record 72,
+ * persistent_store_set 40, set_strict 16, write_value 408, history 328,
+ * get_strict 424, select 96, scan 352, next 48, erased 56), about 2 KB with
+ * the indirect flash read; compaction is less. Two SEDSnet router queries
+ * run here, never a send: telemetry_locked_unix_ms() (capture() and the
+ * cold check's time test) takes telemetry_mu and calls
+ * seds_router_get_timesync_status and, when locked,
+ * seds_router_get_network_time_ms: about 1.5 KB from the call by the
+ * disassembly (the Rust library has no -fstack-usage), so under the write
+ * path. Plus the FPU exception frame and the ThreadX context: 6 KB leaves
+ * about 2.6x. The router's send path (12 KB frames) never runs here.
+ * g_cold_ref_stack_free_min reports the low-water mark (telemetry.c;
+ * sim/board.json). */
 #define COLD_REF_STACK_BYTES (6U * 1024U)
 extern TX_THREAD cold_ref_thread;
 
