@@ -209,6 +209,23 @@ int main(int argc, char **argv) {
         assert(g_pad_compact_runs == 1u && erases == 0u); /* never after Launch */
         return 0;
     }
+    if (!strcmp(argv[1], "relaunch")) {
+        /* Stop, a Startup reset (the FC back in Startup: a new Launch may be
+         * admitted) and a new flight in the same boot: the reserve runs again
+         * before it. A Kalman stop (Postinit/Armed) never re-arms it. */
+        nearly_full();
+        pad_compact_on_state(POSTINIT, N_ARMED); pad_compact_on_state(ARMED, N_ARMED);
+        pad_compact_on_state(LAUNCH, N_LAUNCH); pad_compact_on_state(ASCENT, N_IN_FLIGHT);
+        assert(g_pad_compact_runs == 1u);
+        pad_compact_on_state(POSTINIT, N_IN_FLIGHT);     /* Kalman stop: still off */
+        assert(g_pad_compact_runs == 1u);
+        pad_compact_on_state(STARTUP, N_IDLE);           /* the Startup reset */
+        nearly_full(); erases = 0;
+        pad_compact_on_state(POSTINIT, N_IDLE);          /* the next flight's Postinit */
+        assert(g_pad_compact_runs == 2u && erases == 1u);
+        assert(flight() == 0u);                          /* its writes, LAUNCHED/ENDED too: no erase */
+        return 0;
+    }
     if (!strcmp(argv[1], "wrong_thread")) {
         nearly_full(); on_telemetry = 0u;
         pad_compact_on_state(POSTINIT, N_IDLE);
@@ -254,7 +271,8 @@ class PadCompactTests(unittest.TestCase):
                             str(ROOT / 'Core/Src/pad_compact.c'), str(d / 'main.c'),
                             str(lc / 'bootloader/src/persist.c'), str(lc / 'bootloader/src/storage.c'),
                             str(lc / 'bootloader/src/crc32.c'), '-o', str(exe)], check=True)
-            for case in ('flight', 'reentry', 'scrubs', 'after_launch', 'wrong_thread', 'failure'):
+            for case in ('flight', 'reentry', 'scrubs', 'after_launch', 'relaunch', 'wrong_thread',
+                         'failure'):
                 with self.subTest(case=case):
                     subprocess.run([str(exe), case], check=True)
 

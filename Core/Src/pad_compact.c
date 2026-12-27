@@ -9,7 +9,7 @@ volatile uint32_t g_pad_compact_free __attribute__((used));
 volatile uint32_t g_pad_compact_wrong_thread __attribute__((used));
 
 static uint8_t last_local = UINT8_MAX, last_network = UINT8_MAX;
-static bool flown; /* past Armed since reset: never again */
+static bool flown; /* past Armed since the last Startup: not until the next */
 
 void pad_compact_on_state(uint8_t local_state, uint8_t network_state)
 {
@@ -19,6 +19,10 @@ void pad_compact_on_state(uint8_t local_state, uint8_t network_state)
          last_network != network_state);
     last_local = local_state;
     last_network = network_state;
+    /* Back in Startup (a reset, or the operator's Startup reset after a Stop:
+     * a new Launch may be admitted) re-arms it; a Kalman stop returns to
+     * Postinit or Armed and does not. */
+    if (local_state == PAD_COMPACT_LOCAL_STARTUP) flown = false;
     if (local_state > PAD_COMPACT_LOCAL_ARMED) flown = true;
     if (!entered || flown) return;
     if (!pad_compact_on_telemetry_thread()) {

@@ -325,6 +325,13 @@ class ColdRefGlueTests(unittest.TestCase):
         self.assertEqual(v['record']['state'], ENDED)
         self.assertEqual((v['ended_after'], v['stop_end']), (0, 1))
 
+    def test_the_stop_timing_never_carries_into_a_later_flight(self):
+        # Review L2: a Stop with no LAUNCHED record, then a new flight ended
+        # by a reset (not a Stop): g_cold_ref_stop_end_ms stays unset.
+        v = self.boot('stale_stop')
+        self.assertEqual(v['record']['state'], ENDED)
+        self.assertEqual(v['stop_end'], 0)
+
     def test_a_stop_skips_an_earlier_retry_wait(self):
         # Landed's ENDED was refused and waits 1 s to retry; the Stop's first
         # try is immediate all the same.
@@ -629,7 +636,7 @@ class AbortLatchSourceTests(unittest.TestCase):
         self.assertLess(service.index('const uint32_t admitted_epoch = fc_recovery_epoch();'),
                         service.index('const bool admitted = fc_recovery_flight_is_admitted();'))
         self.assertLess(write, clear)
-        self.assertLess(clear - service.index('if (written) {', write), 200)
+        self.assertLess(clear - service.index('if (written) {', write), 300)
         sim = cold[cold.index('static void sim_exercise_write(void)'):]
         sim = sim[:sim.index('\n}\n')]
         self.assertNotIn('stop_latch', sim)

@@ -166,7 +166,9 @@ there on (the flight state for each of the nine states after Postinit, the
 buzzer and underglow settings, the recovery floor and boot generation, and
 the launch record's `LAUNCHED` and `ENDED`: 640 B once, 1280 B reserved),
 so none of them compacts in flight. It never runs once the FC has been past
-Armed, until the next reset: an operator Kalman stop that returns the FC to
+Armed, until the FC is back in Startup (a reset, or the operator's Startup
+reset after a Stop, after which a new Launch may be admitted and the next
+Postinit reserves again): an operator Kalman stop that returns the FC to
 Postinit in flight (`fc_recovery_control_kf_stopped`) does not run it. Only
 the telemetry thread runs it; the control thread only changes the flight
 state. A failure is counted (`g_pad_compact_failures`,
@@ -321,7 +323,10 @@ remaining window from the Stop to `ENDED` in flash, estimated for the
   words at about 50 µs each and the verify read, about 0.3 ms;
 - so about 2-4 ms in all, up to about 25-30 ms when the write has to
   compact the store (1-2 % of writes); before, up to 100 ms more for the
-  next pass.
+  next pass;
+- on the pad only: a Stop during a pad compaction (the telemetry task holds
+  the store while it runs) waits for that compaction to finish, about
+  10-20 ms more (the latch is already set; fails safe).
 
 `g_cold_ref_stop_end_ms` holds the measured Stop-to-`ENDED` time (ms, +1)
 of the last Stop.

@@ -355,6 +355,21 @@ int main(int argc, char **argv)
     run_task(3);
     printf("check=%u ended_after=%d stop_end=%u\n", (unsigned)g_cold_ref_check,
            (int)(last_set_ms - stop_at), (unsigned)g_cold_ref_stop_end_ms);
+  } else if (!strcmp(c, "stale_stop")) {
+    /* A Stop with no record (nothing to end); later a new flight's record,
+     * ended by a reset (requires a new flight, no Stop wake). */
+    stub_stop();
+    for (int k = 0; k < 3; ++k) cold_ref_service();
+    stub_stopped = false;
+    stub_tamp.BKP30R = stub_tamp.BKP31R = 0U;
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 3; ++k) cold_ref_service();
+    stub_now_ms += 5000U;
+    stub_admitted = false;
+    stub_stopped = true; /* the reset's new-flight requirement */
+    for (int k = 0; k < 3; ++k) cold_ref_service();
+    printf("check=%u stop_end=%u\n", (unsigned)g_cold_ref_check, (unsigned)g_cold_ref_stop_end_ms);
   } else if (!strcmp(c, "launch_preempt")) {
     /* A new flight after an old ABORT, its admission landing between the
      * store task's epoch and admission reads if they are not one snapshot. */

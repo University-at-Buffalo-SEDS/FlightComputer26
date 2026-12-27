@@ -1663,7 +1663,7 @@ void telemetry_wake(void)
  * fixtures built without the store still link; the firmware links it
  * (tests/test_pad_compact.py checks the build lists it). */
 extern void pad_compact_on_state(uint8_t local_state, uint8_t network_state) __attribute__((weak));
-_Static_assert(Postinit == 1 && Armed == 2, "pad_compact.h PAD_COMPACT_LOCAL_*");
+_Static_assert(Startup == 0 && Postinit == 1 && Armed == 2, "pad_compact.h PAD_COMPACT_LOCAL_*");
 bool pad_compact_on_telemetry_thread(void)
 {
   return __get_IPSR() == 0U && tx_thread_identify() == &telemetry_thread;

@@ -8,9 +8,10 @@
  * network FLIGHT_STATE enter Fill or Armed (a scrub back to Fill or Idle and
  * a new Armed included), the telemetry thread (the runtime store user) makes
  * room for every store write the flight can make, so none of them compacts
- * in flight. Never once the FC has been past Armed, until the next reset:
- * an operator Kalman stop that returns the FC to Postinit in flight does not
- * run it. The control thread never calls it: it only changes the flight
+ * in flight. Never once the FC has been past Armed, until it is back in
+ * Startup (a reset, or the operator's Startup reset after a Stop, which lets
+ * a new Launch be admitted): an operator Kalman stop that returns the FC to
+ * Postinit in flight does not run it. The control thread never calls it: it only changes the flight
  * state, which the telemetry thread observes.
  *
  * A failure is counted and logged, nothing else: Postinit, Armed and Launch
@@ -38,6 +39,7 @@
 
 /* fcstructs.h flight_state and the network FLIGHT_STATE set (a)
  * (flight_state_contract.h); telemetry.c checks the first two. */
+#define PAD_COMPACT_LOCAL_STARTUP 0u
 #define PAD_COMPACT_LOCAL_POSTINIT 1u
 #define PAD_COMPACT_LOCAL_ARMED 2u
 #define PAD_COMPACT_NET_FILL 2u

@@ -456,6 +456,7 @@ void cold_ref_service(void)
       end_reason = 0U; /* the new flight's record supersedes any due end */
       end_wait = 0U;
       latched_end = false;
+      stop_timed = false; /* a Stop of an earlier flight is not this one's */
       stop_latch_new_flight(admitted_epoch);
       post_note(NOTE_WRITTEN, 0U);
     } else if (tries == COLD_REF_WRITE_TRIES) {
