@@ -372,16 +372,17 @@ class OtaBuildScriptTests(unittest.TestCase):
                 self.assertIn("-DENABLE_BOARD_WATCHDOG=ON", command)
                 self.assertIn("-DSEDSNET_GIT_REF=dev", command)
                 self.assertIn("-DEXTERNAL_GPS=OFF", command)
-                self.assertEqual(command[command.index("-B") + 1], str(root / "build/Selected_Test"))
+                # Simulator images never share a folder with flight builds.
+                self.assertEqual(command[command.index("-B") + 1], str(root / "build/Selected_Test-SimTest"))
             self.assertEqual([call.args[:2] for call in artifact.call_args_list],
-                             [(root / "build/Selected_Test", "factory"), (root / "build/Selected_Test", "ota")])
+                             [(root / "build/Selected_Test-SimTest", "factory"), (root / "build/Selected_Test-SimTest", "ota")])
             for command in commands:
                 # Simulator qualification signs with a throwaway key, never the team key.
                 self.assertIn("-DLAUNCHCORE_SIGNING=ON", command)
                 self.assertIn("-DLAUNCHCORE_SIGNING_TEST_KEY=ON", command)
             for stage in [standalone, memory, disconnected, network]:
                 self.assertEqual(stage.call_count, 1)
-                self.assertEqual(stage.call_args.args[1:], (root, "stm32h5", "Selected_Test"))
+                self.assertEqual(stage.call_args.args[1:], (root, "stm32h5", "Selected_Test-SimTest"))
 
 
 if __name__ == "__main__":

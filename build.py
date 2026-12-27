@@ -164,6 +164,14 @@ def clean_generated(build_root: Path, target: Path) -> tuple[list[Path], int]:
 
 DEFAULT_PRESET  = "Debug"
 
+# Simulator test images (SEDS_FIRMWARE_SIM_TEST=ON) trust a throwaway signing
+# key and carry simulator probes. They are built only into build/*-SimTest
+# folders, and flash/package refuse them: by the CMake cache, and by this
+# marker string, which Core/Src/sim_image_marker.c links into simulator
+# applications and bootloaders only (so a copied .bin is still caught).
+SIM_TEST_SUFFIX         = "-SimTest"
+SIM_TEST_IMAGE_MARKER   = b"SEDS-SIM-TEST-IMAGE:NEVER-FLASH"
+
 # Configuration
 ALL_PRESETS     = {"debug" : "Debug", "release" : "Release"}
 ALL_OPTIONS     = { "no-watchdog", "allocator-tlsf", "packet-store-compact", "sedsnet-dev",     "watchdog",     "flash-dfu",
@@ -535,6 +543,36 @@ def _cache_value(cache: Path, key: str) -> str | None:
     return None
 
 
+def is_sim_test_dir(buildir: Path) -> bool:
+        return buildir.name.endswith(SIM_TEST_SUFFIX)
+
+
+def sim_test_reason(image: Path, buildir: Path | None = None) -> str | None:
+        """Why image is a simulator test image, or None for a flight/bench one."""
+        if buildir is not None:
+                try:
+                        cached = _cache_value(buildir / "CMakeCache.txt", "SEDS_FIRMWARE_SIM_TEST")
+                except FileNotFoundError:
+                        cached = None
+                if cached is not None and cached.upper() in ("ON", "1", "TRUE", "YES", "Y"):
+                        return f"{buildir} is configured with SEDS_FIRMWARE_SIM_TEST=ON"
+        try:
+                data = image.read_bytes()
+        except FileNotFoundError:
+                return None
+        if SIM_TEST_IMAGE_MARKER in data:
+                return f"{image.name} carries the simulator marker {SIM_TEST_IMAGE_MARKER.decode()}"
+        return None
+
+
+def refuse_sim_test_image(image: Path, buildir: Path | None, action: str) -> None:
+        reason = sim_test_reason(image, buildir)
+        if reason:
+                sys.exit(f"Refusing to {action} {image}: it is a simulator test image ({reason}). "
+                         "Simulator images trust a throwaway signing key and must never reach a board. "
+                         "Rebuild without SEDS_FIRMWARE_SIM_TEST (e.g. ./build.py build --release) and use that image.")
+
+
 def launchcore_source_dir(buildir: Path) -> Path:
         configured = _cache_value(buildir / "CMakeCache.txt", "FETCHCONTENT_SOURCE_DIR_SEDSLAUNCHCORE")
         if not configured:
@@ -595,6 +633,10 @@ def select_artifact(buildir: Path, image: str, options: dict | None = None) -> t
                 address = FC_ADDR
         if not path.exists():
                 sys.exit(f"Expected {image} artifact at {path}")
+        if not is_sim_test_dir(buildir):
+                # Before the OTA package is made from it: a delta .seds no
+                # longer carries the marker in plain bytes.
+                refuse_sim_test_image(path, buildir, f"package the {image} image")
         if image == "ota":
                 ota_path = buildir / f"{FIRMWARE_NAME}.seds"
                 if automatic_base is not None:
@@ -761,6 +803,7 @@ def flash(path: Path, address: str, options: dict, workdir: Path | None = None):
                 sys.exit("Delta OTA files cannot be flashed directly. Upload the .seds through GroundStation, or build a factory image for wired flashing.")
         if not path.exists():
                 sys.exit(f"Expected BIN at {path}")
+        refuse_sim_test_image(path, workdir or path.parent, "flash")
         writes = factory_flash_writes(path, address, options, workdir or path.parent)
 
         if options["flash-dfu"]:
@@ -986,13 +1029,18 @@ def run_tests(argv: list[str], *, build_args: argparse.Namespace | None = None) 
         )
         run_test_stage(results, "Docker readiness", require_docker)
         preset = "Release" if release else "Debug"
+        # Simulator images get their own folder (build/<subdir>-SimTest), so
+        # build/Release and build/Debug never hold a simulator image that a
+        # later wired flash could pick up.
         build_subdir = (build_args.build_subdir or preset) if build_args else preset
+        if not build_subdir.endswith(SIM_TEST_SUFFIX):
+                build_subdir += SIM_TEST_SUFFIX
         buildir = BUILDDIR / build_subdir
         script = Path(__file__).resolve()
         def build_test_image(image: str) -> None:
                 if build_args is None:
-                        # Preserve the legacy run_tests token interface.
-                        subprocess.run([sys.executable, str(script), preset.lower(), image], check=True)
+                        subprocess.run([sys.executable, str(script), "build", f"--{preset.lower()}",
+                                        "--image", image, "--build-subdir", build_subdir], check=True)
                 else:
                         # Use the same options as a normal modern build. Do not
                         # silently replace the selected allocator/store with the
@@ -1102,7 +1150,7 @@ def make_parser() -> argparse.ArgumentParser:
             p.add_argument("--method", choices=("stm32prog-cli","dfu","st-flash"), default="stm32prog-cli", help="Programmer (default: STM32CubeProgrammer over SWD).")
             p.add_argument("--stlink-serial", default=None, metavar="SN", help="ST-Link serial to flash with when several are attached (default: this board's MCU, then its running firmware, else ask; env SEDS_STLINK_SERIAL).")
         if command == "test":
-            p.add_argument("--all", "--full", dest="all_tests", action="store_true", help="Also run library, simulator and linked-firmware tests.")
+            p.add_argument("--all", "--full", dest="all_tests", action="store_true", help="Also run library, simulator and linked-firmware tests (simulator images build in build/<subdir>-SimTest).")
             p.add_argument("--ultra-soak", action="store_true", help="Run the extended soak; requires --all.")
     return parser
 
@@ -1149,6 +1197,14 @@ def main() -> None:
     if options["clean"]:
         clean(buildir)
         return
+    if os.environ.get("SEDS_FIRMWARE_SIM_TEST") == "1":
+        if options["flash-dfu"] or options["flash-st"] or options["flash-stlink"]:
+            sys.exit("Refusing to flash with SEDS_FIRMWARE_SIM_TEST=1: simulator images trust a throwaway "
+                     "signing key and must never reach a board. Unset it and rebuild.")
+        if not is_sim_test_dir(buildir):
+            sys.exit(f"SEDS_FIRMWARE_SIM_TEST=1 builds go only into a build/*{SIM_TEST_SUFFIX} folder "
+                     f"(e.g. --build-subdir {preset}{SIM_TEST_SUFFIX}), never {buildir}. "
+                     "Unset SEDS_FIRMWARE_SIM_TEST for a flight or bench build.")
     configure(buildir, preset, options)
     if options["configure"]: return
     executable, address = select_artifact(buildir, options["image"], options)

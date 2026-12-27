@@ -121,6 +121,10 @@ class NetworkSimulationBuildTypeTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue({"--release", "release"} & set(command))
                 self.assertFalse({"--debug", "debug"} & set(command))
+        # This board's simulator image goes to its own folder, never build/Release.
+        own = [command for command in builds if command[1] == str(repo_root / "build.py")]
+        self.assertEqual(len(own), 1)
+        self.assertEqual(own[0][own[0].index("--build-subdir") + 1], run_full.NETWORK_SIM_BUILD_SUBDIR)
 
 
 if __name__ == "__main__":

@@ -143,6 +143,19 @@ while the telemetry loop advances with zero allocator, panic, startup, or
 unexpected queue errors. Hardware behavior and probe limits are declared in
 `sim/board.json`.
 
+Simulator images (`SEDS_FIRMWARE_SIM_TEST=ON`) trust a throwaway signing key,
+so they live apart from flight builds: `test --all` builds and runs them in
+`build/<subdir>-SimTest` (default `build/Debug-SimTest`, or
+`build/Release-SimTest` with `--release`; the network bay builds this board in
+`build/Release-SimTest`), and `build/Release`/`build/Debug` never hold one.
+`build.py` refuses a `SEDS_FIRMWARE_SIM_TEST=1` build into any other folder,
+refuses to flash with it set, and refuses to flash or package (factory,
+firmware, OTA `.seds`) an image whose CMake cache has
+`SEDS_FIRMWARE_SIM_TEST=ON` or whose bytes carry the
+`SEDS-SIM-TEST-IMAGE:NEVER-FLASH` marker. `Core/Src/sim_image_marker.c` links
+that marker into simulator applications and bootloaders only, so a copied
+`.bin` is still caught; flight and bench images carry nothing extra.
+
 Sensor simulation exercises GPIO chip selection, SPI register reads, data-ready
 EXTI edges and GPDMA completion through the normal acquisition task; it does not
 inject telemetry packets. Required counters reject runs that boot but never

@@ -587,8 +587,20 @@ def simulated_pico_uart_baud() -> int:
     return baud
 
 
-def network_firmware_build_command(root: Path, repository: str, release: bool) -> list[str]:
+# This board's simulator images for the network bay. build.py builds
+# SEDS_FIRMWARE_SIM_TEST images only into build/*-SimTest folders, so
+# build/Release never holds a simulator (throwaway-key) image.
+NETWORK_SIM_BUILD_SUBDIR = "Release-SimTest"
+
+
+def network_firmware_build_command(
+    root: Path, repository: str, release: bool, build_subdir: str | None = None
+) -> list[str]:
     if repository == "FlightComputer26":
+        if build_subdir is not None:
+            return [sys.executable, str(root / "build.py"), "build",
+                    "--release" if release else "--debug", "--image", "factory",
+                    "--build-subdir", build_subdir]
         return [sys.executable, str(root / "build.py"), "release" if release else "debug", "factory"]
     # Bay validates factory bytes against the exact ELF. An application-only
     # build succeeds without creating the required bootloader/factory image
@@ -708,18 +720,24 @@ def run_network_simulation(
                 root.parent.mkdir(parents=True, exist_ok=True)
                 subprocess.run([git, "clone", "--depth", "1", "--branch", FIRMWARE_BRANCH, remote, str(root)], check=True)
         roots[node] = root
-        # Every node, this board included, boots from its default Release_Script
-        # artifacts (load_layout_for_build(root, None) below), so build Release
-        # whatever the caller's build subdirectory is called. Debug G4 images add
-        # the USB debug transport and are not what the network qualifies.
-        command = network_firmware_build_command(root, repository, True)
+        # Every node, this board included, boots Release artifacts, so build
+        # Release whatever the caller's build subdirectory is called. Debug G4
+        # images add the USB debug transport and are not what the network
+        # qualifies. This board builds into NETWORK_SIM_BUILD_SUBDIR (build.py
+        # refuses simulator builds elsewhere); full-bay peers keep build/Release.
+        command = network_firmware_build_command(
+            root, repository, True,
+            build_subdir=NETWORK_SIM_BUILD_SUBDIR if layout_name == current_name else None,
+        )
         if os.environ.get("SEDS_FIRMWARE_SIM_SKIP_BUILD") != "1":
             ui.say("run", " ".join(command))
             subprocess.run(command, cwd=root, env=simulation_env, check=True)
 
     layouts: dict[str, dict] = {}
-    for node, _repository, _layout_name, _bit, _can in boards:
-        layout = load_layout_for_build(roots[node], None)
+    for node, _repository, layout_name, _bit, _can in boards:
+        layout = load_layout_for_build(
+            roots[node], NETWORK_SIM_BUILD_SUBDIR if layout_name == current_name else None
+        )
         # The first observations cover reset and ThreadX startup. Network
         # assertions below still require the post-warmup values and traffic.
         layout["execution"]["memory_probe_warmup_samples"] = max(

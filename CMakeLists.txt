@@ -42,6 +42,12 @@ endif()
 
 # Create an executable object type
 add_executable(${CMAKE_PROJECT_NAME})
+# Simulator builds only: a "never flash" marker string that build.py looks for
+# before it flashes or packages an image (flight images carry nothing extra).
+if(SEDS_FIRMWARE_SIM_TEST)
+    target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/sim_image_marker.c)
+    target_link_options(${CMAKE_PROJECT_NAME} PRIVATE -Wl,--undefined=seds_sim_test_image_marker)
+endif()
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE Core/Src/fc_monitor_bench.c)
 include(cmake/packet_store.cmake)
 option(SEDSNET_COMPACT_PACKET_STORE "Use bounded SEDSnet packet stores" ON)

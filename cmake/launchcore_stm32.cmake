@@ -257,6 +257,12 @@ target_link_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
     -Wl,--undefined=launchcore_signing_marker
 )
 target_link_libraries(${LAUNCHCORE_BOOTLOADER_TARGET} m)
+# Simulator bootloaders (throwaway test key) carry the build.py "never flash"
+# marker too (Core/Src/sim_image_marker.c); flight and bench bootloaders do not.
+if(SEDS_FIRMWARE_SIM_TEST)
+    target_sources(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE "${CMAKE_SOURCE_DIR}/Core/Src/sim_image_marker.c")
+    target_link_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE -Wl,--undefined=seds_sim_test_image_marker)
+endif()
 target_compile_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE
     $<$<COMPILE_LANGUAGE:C>:-Oz;-flto>)
 target_link_options(${LAUNCHCORE_BOOTLOADER_TARGET} PRIVATE -flto)

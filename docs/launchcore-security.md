@@ -64,9 +64,13 @@ is secret; see LaunchCore's `docs/key_management.md`.
   (`mkimage.py --no-sign`). Bench boards run signed flight images too.
 - **Simulator** (`build.py test --all`, and peers built by the network bay):
   `SEDS_FIRMWARE_SIM_TEST=1` builds trust a throwaway key that CMake creates in
-  the build tree (`build/<subdir>/launchcore-test-key/`), and the image is
-  signed with it, so qualification exercises the signing bootloader without
-  the team passphrase. CMake refuses that key outside simulator builds.
+  the build tree (`build/<subdir>-SimTest/launchcore-test-key/`), and the
+  image is signed with it, so qualification exercises the signing bootloader
+  without the team passphrase. CMake refuses that key outside simulator builds.
+  `build.py` builds simulator images only into `build/*-SimTest` folders and
+  never flashes or packages one outside them: it checks the CMake cache and
+  the `SEDS-SIM-TEST-IMAGE:NEVER-FLASH` marker that simulator applications and
+  bootloaders (only) carry, so a copied simulator `.bin` is refused too.
   The simulator models no HASH peripheral, so simulator builds give the
   bootloader the software SHA-256 (flight and bench bootloaders use HASH),
   and `sim/board.json` gives the factory boot 3000 ms of virtual time for
