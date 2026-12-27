@@ -294,12 +294,13 @@ latch in the backup domain, which no reset clears:
   gives up, not an `ENDED` write, not a Startup reset (it never deletes the
   record either), not a boot.
 
-It survives a system reset, an IWDG reset and a brownout (BOR) reset while
-VDD or VBAT keeps the backup domain powered. The residual: with no VBAT, a
-full VDD loss clears it, and only the flash path applies (the `ENDED` record,
-if it landed). Whether the FC's VBAT pin is wired to a backup source is a
-bench/schematic item. A tamper event would also erase it (no tamper input is
-configured). The Renode H5 platform models no TAMP, so the latch is tested on
+VBAT is not wired on the flight board (no battery or supercap), so the
+backup domain lives only as long as VDD. The latch survives a system reset,
+an IWDG reset, a brownout (BOR) reset and a dip that does not take VDD below
+the backup domain's minimum; a full power loss, the usual cold boot, clears
+it. The residual: after a full power loss only the flash path applies, the
+`ENDED` record, if it landed before the power went. A tamper event would
+also erase the latch (no tamper input is configured). The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
 old ABORT, a stale latch, survival across resets and every non-clearing path).
@@ -464,8 +465,6 @@ Still to be measured on hardware:
 - time to a locked network time after a cold boot: it must lock well within
   the 30 s check (no time, no enable);
 - the barometer's real output period (the rule counts 20 samples per 1 s);
-- whether VBAT is wired to a backup source (schematic, then a bench Stop,
-  power off, power on: the latch still set means it is);
 - the main (MSP) stack's low-water mark: fill `_end`..`_estack` at boot (or
   scan it with the debugger after a flight-like run with CAN, SD and sensor
   traffic); 20.0 KB is left for interrupts.
