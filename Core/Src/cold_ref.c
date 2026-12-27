@@ -42,6 +42,11 @@ static cold_boot_rule check;
 static volatile bool check_recent;  /* store task -> acquisition */
 static volatile bool give_up_end;   /* acquisition -> store task (E3) */
 static volatile bool latched_end;   /* boot arm -> store task (E4 after a reset) */
+/* This boot's cold check refused (or the ABORT latch did): the vehicle may
+ * still be in the air with the record ended, so no pad reserve until the
+ * operator's Postinit or a landing (cold_ref_flight_open). Set by the boot
+ * arm and the acquisition task, cleared by the store task. */
+static volatile bool refused_open;
 static uint32_t last_fix_ms;
 TX_THREAD cold_ref_thread;
 /* The operator's Stop wakes the store task at once (cold_ref_stop_wake), so
@@ -139,12 +144,15 @@ static bool stop_latched(const cold_ref_record *r)
 
 /* The only clear: a new flight's LAUNCHED record was written for an
  * admission the store task saw at owner epoch admitted_epoch. Every Stop
- * advances the epoch, so a Stop after that admission (during the write)
- * keeps the latch, which already covers this record. */
+ * advances the epoch and requires a new flight, so a Stop after that
+ * admission (during the write) keeps the latch, which already covers this
+ * record. Anything else that ended the admission meanwhile (the estimator's
+ * own eval stop) did not come from the operator: the latch is an older
+ * flight's and is cleared, or it would refuse this flight's resume. */
 static void stop_latch_new_flight(uint32_t admitted_epoch)
 {
   const uint32_t mask = __get_PRIMASK(); __disable_irq();
-  if (fc_recovery_epoch() == admitted_epoch && fc_recovery_flight_is_admitted()) {
+  if (fc_recovery_epoch() == admitted_epoch && !fc_recovery_requires_new_flight()) {
     backup_access();
     TAMP->BKP30R = 0U;
     __DSB();
@@ -179,6 +187,7 @@ void cold_ref_boot_arm(uint32_t reset_flags)
   if (stop_latched(&stored)) {
     /* The operator stopped this flight before the reset: end it in flash too. */
     latched_end = true;
+    refused_open = true;
     post_note(NOTE_LATCHED, 0U);
     return;
   }
@@ -275,6 +284,7 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
   if (verdict == COLD_BOOT_PENDING) return;
   g_cold_ref_check = verdict;
   if (verdict == COLD_BOOT_GIVE_UP) {
+    refused_open = true;
     give_up_end = true;
     message(id "cold boot: not airborne by the rule; automatic deployment stays off", true);
     return;
@@ -285,6 +295,7 @@ void cold_ref_check_step(const float *accel, float pressure_pa)
                 : id "cold boot in flight: falling; automatic deployment on (drogue now)", true);
   } else {
     g_cold_ref_check = COLD_BOOT_GIVE_UP;
+    refused_open = true;
     give_up_end = true;
     message(stop_latched(&stored)
                 ? id "cold boot: operator ABORT latched; automatic deployment stays off"
@@ -305,7 +316,8 @@ void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms)
 
 bool cold_ref_flight_open(void)
 {
-  return stored.state == COLD_REF_LAUNCHED || cold_boot_pending(&check) || g_fc_cold_resumed != 0U;
+  return stored.state == COLD_REF_LAUNCHED || cold_boot_pending(&check) || g_fc_cold_resumed != 0U ||
+         refused_open;
 }
 
 /* Telemetry task: send the pending notes as critical messages. */
@@ -478,6 +490,7 @@ void cold_ref_service(void)
   const fu32 conf = load(&g_conf, Acq);
   const bool postinit = (conf & option(Postinit_Requested)) != 0U;
   if (current() >= Landed && current() <= Recovery) end_due(END_LANDED);       /* E1 */
+  if (postinit || (current() >= Landed && current() <= Recovery)) refused_open = false;
   if (postinit && !postinit_seen) end_due(END_POSTINIT);                       /* E2 */
   postinit_seen = postinit;
   if (give_up_end) { give_up_end = false; end_due(END_GAVE_UP); }              /* E3 */

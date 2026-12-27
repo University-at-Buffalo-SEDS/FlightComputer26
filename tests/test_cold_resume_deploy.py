@@ -38,7 +38,7 @@ static cold_ref_record stored;
 static cold_boot_rule check;
 static volatile bool check_recent = true, give_up_end;
 /* No operator ABORT latch here (test_cold_ref.py covers it). */
-static volatile bool latched_end;
+static volatile bool latched_end, refused_open;
 enum { NOTE_LATCHED = 5 };
 static void post_note(uint32_t kind, uint32_t reason) { (void)kind; (void)reason; }
 static bool stop_latched(const cold_ref_record *r) { (void)r; return false; }

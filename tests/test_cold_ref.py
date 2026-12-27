@@ -281,6 +281,17 @@ class ColdRefGlueTests(unittest.TestCase):
         v = self.boot('fly', 'profile=drogue', 'dur=10')
         self.assertEqual((v['check'], v['cold']), (FALLING, 1))
 
+    def test_an_eval_stop_during_the_write_still_clears_an_old_latch(self):
+        # Follow-up 1: the estimator's eval stop between the admission
+        # snapshot and the LAUNCHED write is no operator Stop; an older
+        # flight's latch must not refuse this flight's resume.
+        self.boot('abort_unwritten')
+        v = self.boot('launch_eval')
+        self.assertEqual((v['record']['state'], v['record']['seq']), (LAUNCHED, 2))
+        self.assertEqual((v['latch'], v['cover']), (0, 0))
+        v = self.boot('fly', 'profile=drogue', 'dur=10')
+        self.assertEqual((v['check'], v['cold']), (FALLING, 1))
+
     def test_an_admission_between_two_reads_still_clears_the_latch(self):
         # Review L1: the epoch and the admission are one snapshot, so a Launch
         # admitted in between cannot leave the latch uncleared by its write.
@@ -333,6 +344,19 @@ class ColdRefGlueTests(unittest.TestCase):
         v = self.boot('fly', 'profile=drogue', 'dur=10')             # cold-resumed, then landed
         self.assertEqual((v['record']['state'], v['open']), (ENDED, 1))
         self.assertEqual(self.boot('boot')['open'], 0)               # ended: the pad again
+
+    def test_a_refused_cold_boot_stays_open_until_postinit(self):
+        # Follow-up 2: a refused airborne cold boot ends the record, but the
+        # vehicle may still be in the air: no pad reserve until Postinit.
+        self.boot('launch')
+        v = self.boot('fly_only', 'dur=40')
+        self.assertEqual((v['check'], v['record']['state'], v['open']), (GIVE_UP, ENDED, 1))
+        self.boot('launch')
+        v = self.boot('fly_only', 'dur=40', 'postinit=39')
+        self.assertEqual((v['check'], v['record']['state'], v['open']), (GIVE_UP, ENDED, 0))
+        self.boot('abort_in_write')  # the ABORT latch refuses the next boot
+        v = self.boot('fly_only', 'dur=1')
+        self.assertEqual((v['record']['state'], v['open']), (ENDED, 1))
 
     def test_the_stop_timing_never_carries_into_a_later_flight(self):
         # Review L2: a Stop with no LAUNCHED record, then a new flight ended

@@ -29,6 +29,7 @@ stub_pwr_t stub_pwr;
 stub_rcc_t stub_rcc;
 stub_tamp_t stub_tamp;
 static int stop_in_write; /* the operator's Stop arrives during this store write */
+static int eval_in_write; /* the estimator's eval stop ends the admission during this write */
 static int fail_sets; /* this many store writes fail first (-1: all) */
 static int sets;
 
@@ -137,6 +138,7 @@ launchcore_persist_status_t persistent_store_set(uint32_t key, const void *value
   ++sets;
   if (stop_in_write && sets > stop_in_write) return LAUNCHCORE_PERSIST_IO; /* ENDED never lands */
   if (stop_in_write && sets == stop_in_write) stub_stop();
+  if (eval_in_write && sets == eval_in_write) stub_admitted = false; /* no epoch change */
   if (fail_sets < 0 || sets <= fail_sets) return LAUNCHCORE_PERSIST_IO;
   FILE *f = fopen(store_path, "wb");
   if (!f) return LAUNCHCORE_PERSIST_IO;
@@ -300,6 +302,13 @@ int main(int argc, char **argv)
   if (!strcmp(c, "launch")) {
     /* A station-admitted Launch (HITL or flight): the owner admits it, the
      * FSM moves on; the store task writes within its next passes. */
+    stub_admitted = true;
+    sm.flight = Launch;
+    for (int k = 0; k < 20; ++k) { stub_now_ms += 100U; cold_ref_service(); }
+  } else if (!strcmp(c, "launch_eval")) {
+    /* A Launch whose admission the estimator's eval stop ends (no operator
+     * Stop, no epoch change) while its LAUNCHED write is in progress. */
+    eval_in_write = sets + 1;
     stub_admitted = true;
     sm.flight = Launch;
     for (int k = 0; k < 20; ++k) { stub_now_ms += 100U; cold_ref_service(); }

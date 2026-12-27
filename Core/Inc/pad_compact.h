@@ -13,7 +13,8 @@
  * a new Launch be admitted): an operator Kalman stop that returns the FC to
  * Postinit in flight does not run it. Never while the vehicle may be in the
  * air by the launch record (cold_ref_flight_open(): a LAUNCHED record not
- * yet ended, a cold boot's check, a cold-resumed flight), whatever the
+ * yet ended, a cold boot's check, a cold-resumed flight, a refused cold boot
+ * until the operator's Postinit or a landing), whatever the
  * restored network state says after a reset. The control thread never calls
  * it: it only changes the flight state, which the telemetry thread observes.
  *

@@ -170,9 +170,15 @@ Armed, until the FC is back in Startup (a reset, or the operator's Startup
 reset after a Stop, after which a new Launch may be admitted and the next
 Postinit reserves again), and never while the vehicle may be in the air by
 the launch record (`cold_ref_flight_open()`: a `LAUNCHED` record not yet
-ended, a cold boot's check pending, a cold-resumed flight), whatever the
-network state restored from flash says after a reset in flight; an entry
-seen then is kept for when the record ends. An operator Kalman stop that
+ended, a cold boot's check pending, a cold-resumed flight, and after any
+refused cold boot, whose record is ended while the vehicle may still be in
+the air: by the rule, a hold, the ABORT latch or the station's Aborted,
+until the operator's Postinit or a landing), whatever the network state
+restored from flash says after a reset in flight; an entry seen then is
+kept for when that ends. A boot in the air with no stored `LAUNCHED`
+record (none written, or the flight's record already ended) has no check,
+so nothing marks the vehicle as maybe airborne and the reserve may run
+there on the restored Fill or Armed. An operator Kalman stop that
 returns the FC to
 Postinit in flight (`fc_recovery_control_kf_stopped`) does not run it. Only
 the telemetry thread runs it; the control thread only changes the flight
@@ -297,8 +303,13 @@ and the Stop sets a latch in the backup domain, which no reset clears:
   not blocked by it.
 - Cleared at one point only: the store task's `LAUNCHED` write for a newly
   admitted flight, and only when the owner epoch is the one the task saw
-  with that admission. Every Stop advances the epoch, so a Stop that arrives
+  with that admission and no Stop has required a new flight since. Every
+  Stop advances the epoch and requires a new flight, so a Stop that arrives
   during that write keeps the latch (which covers the record being written).
+  The estimator's own eval stop (`fc_recovery_request_eval_stop`) during the
+  write ends the admission but is no operator Stop and does not advance the
+  epoch, so the older flight's latch is still cleared and cannot refuse this
+  flight's resume.
   Nothing else clears it: not Landed, not Postinit, not a cold check that
   gives up, not an `ENDED` write, not a Startup reset (it never deletes the
   record either), not a boot.
@@ -329,6 +340,10 @@ remaining window from the Stop to `ENDED` in flash, estimated for the
 - so about 2-4 ms in all, up to about 25-30 ms when the write has to
   compact the store (1-2 % of writes); before, up to 100 ms more for the
   next pass;
+- longer when the priority 4 and 5 tasks are slow to wait (the wake latency
+  above, up to about 10 ms), when the telemetry task holds the store for
+  its own write, and by up to about 1 s if the first `ENDED` write is
+  refused and waits for its retry;
 - on the pad only: a Stop during a pad compaction (the telemetry task holds
   the store while it runs) waits for that compaction to finish, about
   10-20 ms more (the latch is already set; fails safe).
@@ -369,7 +384,9 @@ second condition: the verdict often comes 1-3 s after the first barometer
 sample, which can be before the FC has found the network, locked its time
 and had the station's reply, so in practice the station check refuses only
 when the verdict takes longer (a slow or noisy descent) or the network is
-quick. A station restarted since the ABORT does not change the verdict:
+quick. The station check also needs the record's `COLD_REF_F_TIME` (network
+time locked at the Launch), a time lock on the FC after the boot, and a
+GS or RRLS that replies. A station restarted since the ABORT does not change the verdict:
 the GS stores the retained Aborted with its original stamp and time-base
 epoch, raises the network epoch to at least that epoch at boot, and
 re-sends it with the original stamp. If the FC's time base has moved to a
@@ -380,7 +397,7 @@ a newer one. The first condition is the one that matters: a full
 power loss inside a few milliseconds of the ABORT. The Renode H5 platform models no TAMP, so the latch is tested on
 the host (`tests/test_cold_ref.py`: ABORT then power loss before `ENDED`,
 ABORT with `ENDED`, a Stop during the `LAUNCHED` write, a new flight after an
-old ABORT, a stale latch, survival across resets and every non-clearing path,
+old ABORT (also with an eval stop during its write), a stale latch, survival across resets and every non-clearing path,
 and the Stop's `ENDED` written on the wake, not 100 ms later).
 
 ### Who is checked

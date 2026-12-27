@@ -92,7 +92,8 @@ void cold_ref_stop_wake(void);
 void cold_ref_station_aborted(uint16_t time_epoch, uint64_t stamp_ms);
 /* pad_compact.c: true while the vehicle may be in the air by this record (a
  * LAUNCHED record not yet ended, a cold boot's check pending, a cold-resumed
- * flight): no pad reserve then. */
+ * flight, or this boot's check refused it, until the operator's Postinit or
+ * a landing): no pad reserve then. */
 bool cold_ref_flight_open(void);
 #define COLD_REF_ABORT_SLACK_MS 2000ULL /* the record's time trails the admission */
 
