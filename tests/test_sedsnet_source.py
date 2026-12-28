@@ -83,7 +83,9 @@ class SourceSelectionTests(unittest.TestCase):
         (local / 'C-Headers').mkdir()
         (local / 'C-Headers/sedsnet.h').write_text(
             'int seds_endpoint_identity(void);\nint seds_dtype_identity(void);\n'
-            'int seds_router_sender_matches_hostname(void);\n')
+            'int seds_router_sender_matches_hostname(void);\n'
+            'int seds_router_flush_side_batches(void *);\n'
+            'typedef struct { unsigned batch_max_delay_ms; } SedsRuntimeTuningConfig;\n')
         def configure(*args):
             result = subprocess.run(['cmake', '-S', str(project), '-B', str(self.root / 'build'), *args],
                                     text=True, capture_output=True)

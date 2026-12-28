@@ -911,6 +911,8 @@ static SedsResult init_telemetry_router_locked(void) {
   tuning.reliable_retransmit_ms = 400U;
   tuning.reliable_max_retries = TELEMETRY_RELIABLE_MAX_RETRIES;
   tuning.payload_compress_threshold = SIZE_MAX;
+  /* SEDSnet 11 delta batching off: frames never wait for a batch. */
+  tuning.batch_max_delay_ms = 0U;
   result = seds_set_runtime_tuning_config(&tuning);
   if (result != SEDS_OK) return result;
 

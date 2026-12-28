@@ -32,3 +32,18 @@ This fallback covers SEDSnet source retrieval. Offline builds also require the
 other firmware dependencies, Rust crates and toolchains already on disk.
 Reconfiguring (including through build.py) checks main; a bare incremental
 `cmake --build` does not poll the network unless it triggers reconfiguration.
+
+## Required release and batching
+
+The firmware requires SEDSnet 11.0.0 or later from `main`. Configuration refuses
+a source whose header lacks `seds_router_flush_side_batches` or the
+`batch_max_delay_ms` field of `SedsRuntimeTuningConfig`; an older offline cache
+or override fails with a message instead of building against the smaller 10.x
+struct. The board fills the tuning struct from `seds_get_runtime_tuning_config`,
+so fields it does not set keep the SDK defaults.
+
+SEDSnet 11 delta batching is off on this board: CMake forces
+`SEDSNET_BATCH_DELTA` and `SEDSNET_BATCH_ZSTD` OFF, and the runtime tuning sets
+`batch_max_delay_ms = 0`, so every frame leaves at once as with SEDSnet 10. The
+SDK is built without `honest-codec-caps`, so the board's advertised codec bits
+are unchanged. `tests/test_sedsnet11_batching_off.py` checks all three.

@@ -202,6 +202,11 @@ if (ENABLE_TELEMETRY)
     # frames are unchanged. SDKs older than 6.0.2 ignore the setting.
     set(SEDSNET_ZSTD_LTO ON CACHE BOOL
         "Compile SEDSnet's zstd for the firmware's LTO link" FORCE)
+    # SEDSnet 11 delta batching stays off on this board: the SDK is built
+    # without it and the runtime tuning sets batch_max_delay_ms = 0, so every
+    # frame leaves at once, as with SEDSnet 10.
+    set(SEDSNET_BATCH_DELTA OFF CACHE BOOL "Keep SEDSnet delta batching out" FORCE)
+    set(SEDSNET_BATCH_ZSTD OFF CACHE BOOL "Keep SEDSnet zstd batches out" FORCE)
 
     target_sources(${PROJECT_NAME} PRIVATE
         ${CMAKE_SOURCE_DIR}/Core/Src/telemetry.c

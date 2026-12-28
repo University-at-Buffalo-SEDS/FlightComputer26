@@ -54,6 +54,7 @@ if(NOT FETCHCONTENT_SOURCE_DIR_SEDSNET)
             --require-api seds_endpoint_identity
             --require-api seds_dtype_identity
             --require-api seds_router_sender_matches_hostname
+            --require-api seds_router_flush_side_batches
             ${_sedsnet_offline_arg}
         RESULT_VARIABLE _sedsnet_result
         OUTPUT_VARIABLE _sedsnet_source OUTPUT_STRIP_TRAILING_WHITESPACE)

@@ -37,11 +37,23 @@ class IdentitySourceTests(unittest.TestCase):
         self.assertIn("lacks required API seds_router_sender_matches_hostname", result.stderr)
         self.assertFalse(copied)
 
+    def test_sedsnet_10_header_is_rejected_before_schema_mutation(self):
+        # 10.x has every identity API but the smaller tuning struct.
+        result, copied = self.prepare(
+            "int seds_endpoint_identity();\nint seds_dtype_identity();\n"
+            "int seds_router_sender_matches_hostname();\n"
+            "typedef struct { unsigned payload_compress_threshold; } SedsRuntimeTuningConfig;\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("predates 11.0.0", result.stderr)
+        self.assertFalse(copied)
+
     def test_compatible_offline_source_is_prepared_without_version_pin(self):
         result, copied = self.prepare(
             "int seds_endpoint_identity(const char *, unsigned, unsigned *);\n"
             "int seds_dtype_identity(const char *, unsigned, unsigned *);\n"
-            "int seds_router_sender_matches_hostname();\n")
+            "int seds_router_sender_matches_hostname();\n"
+            "int seds_router_flush_side_batches(void *);\n"
+            "typedef struct { unsigned batch_max_delay_ms; } SedsRuntimeTuningConfig;\n")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(copied)
 
