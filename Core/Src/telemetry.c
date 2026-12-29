@@ -1070,7 +1070,13 @@ static SedsResult Manual_Abort_handler(const SedsPacketView *packet, void *user)
     if (!fc_recovery_abort_latched()) return SEDS_PERMISSION_DENIED;
     ++g_reliable_refusal_count; return SEDS_OK;
   }
-  if(known)fc_recovery_manual_stop_original_utc(NETWORK_STAMP_OF(packet));else fc_recovery_manual_stop();
+  /* The untimed marker (secondary-origin Stop, no or invalid original stamp)
+   * is keyed on its frame header stamp, so a re-delivered copy is matched and
+   * a copy stamped before a completed Reset is retired. A header stamp below
+   * SEDSnet's UTC floor is an uptime and keys nothing: such a Stop, like one
+   * without a stamp, acts in full as before. */
+  static const uint64_t network_utc_floor_ms = UINT64_C(1577836800000);
+  fc_recovery_manual_stop_original_utc(known || packet->timestamp >= network_utc_floor_ms ? NETWORK_STAMP_OF(packet) : 0U);
   return SEDS_OK; /* Admission only: actual GPIO/evaluator readback is QUERY. */
 }
 

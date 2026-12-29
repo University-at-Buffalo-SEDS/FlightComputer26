@@ -132,8 +132,10 @@ void fc_recovery_manual_stop_original_utc(uint64_t source)
     __disable_irq();
     if(board_recovery_manual_time_retired(source)){__set_PRIMASK(mask);return;}
     if (source != 0U && source != UINT64_MAX && owner.manual_stop &&
-        latched_stop_source == source) {
-        /* Same command identity while its latch still holds: already admitted. */
+        latched_stop_source == source && !reset_active()) {
+        /* Same command identity while its latch still holds and no reset is
+         * running: already admitted. During a reset it acts in full, so an
+         * ABORT always beats a recovery. */
         __set_PRIMASK(mask);
         return;
     }

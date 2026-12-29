@@ -15,7 +15,7 @@ volatile uint32_t g_reliable_refusal_count,g_flight_state_retired_received;
 static bool source_ok=true,managed_ok=true,controller_ok=true,stopped;
 static unsigned stop_calls,postinits,commands,biases,acks,writes;
 static void fc_recovery_manual_stop_original_utc(uint64_t source){(void)source;++stop_calls;stopped=true;}
-static void fc_recovery_manual_stop(void){fc_recovery_manual_stop_original_utc(0U);}
+static __attribute__((unused)) void fc_recovery_manual_stop(void){fc_recovery_manual_stop_original_utc(0U);}
 static __attribute__((unused)) bool fc_recovery_abort_latched(void){return stopped;}
 static uint8_t board_recovery_manual_stop_source_allowed(SedsRouter*r,const SedsPacketView*p){assert(r&&p);return source_ok;}
 static uint8_t board_recovery_managed_update_allowed(const SedsPacketView*p){assert(p);return managed_ok;}
