@@ -206,8 +206,15 @@ sensor data (`log_telemetry_asynchronous`, `telemetry.c`).
   not fit the heap). Because of that the images link
   `Core/Src/zstd_compress_stub.c` in place of zstd's compressor (about 27 KB
   of flash that never ran); a call returns zstd's error and SEDSnet sends the
-  payload uncompressed. Decompression is unchanged: compressed frames from
-  other nodes still decode (`tests/test_zstd_compress_stub.py`).
+  payload uncompressed.
+- No zstd decoding on receive (`FC_ZSTD_DECODE` OFF, the default): the
+  decoder context (~31 KB) does not fit either, so the FC does not advertise
+  SEDSnet's `PAYLOAD_COMPRESSION` capability (SEDSnet is built with
+  `SEDSNET_ZSTD_WORKSPACE` and the FC reserves no decoder context) and peers
+  send it plain payloads. `Core/Src/zstd_decode_stub.c` replaces zstd's
+  decoder (about 16 KB of flash); a compressed frame that still arrives is
+  refused, never decoded (`tests/test_payload_compression_disabled.py`,
+  `tests/test_zstd_compress_stub.py`). See the README for turning it on.
 
 - `log_f32` (baro, GPS, launch site, initial attitude) passes the shared
   per-type limiter `fc_telemetry_rate_allow` (`telemetry_rate.c`): at most one
@@ -736,7 +743,7 @@ block also `[raw_len u32][crc u32]`, then the body.
   rebuilds the exact bytes; the card keeps CSV. On FC launch files it is about
   6.3 times smaller than the CSV (`tests/test_sd_xfer_codec.py`; the GS has
   the measurements). There is no zstd on the FC: its smallest compressor
-  workspace (~30 KiB) does not fit this heap.
+  workspace (~30 KiB) does not fit this heap, and neither does its decoder.
 - **HASH** reads the whole file and answers its size and SHA-256 (LaunchCore
   `sha256.c`), 8 sectors per SD-thread turn, so the station can prove its copy
   byte-identical to the card. It answers BUSY while a transfer runs.

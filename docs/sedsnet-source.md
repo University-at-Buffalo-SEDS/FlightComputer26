@@ -44,6 +44,11 @@ so fields it does not set keep the SDK defaults.
 
 SEDSnet 11 delta batching is off on this board: CMake forces
 `SEDSNET_BATCH_DELTA` and `SEDSNET_BATCH_ZSTD` OFF, and the runtime tuning sets
-`batch_max_delay_ms = 0`, so every frame leaves at once as with SEDSnet 10. The
-SDK is built without `honest-codec-caps`, so the board's advertised codec bits
-are unchanged. `tests/test_sedsnet11_batching_off.py` checks all three.
+`batch_max_delay_ms = 0`, so every frame leaves at once as with SEDSnet 10.
+`tests/test_sedsnet11_batching_off.py` checks all three.
+
+CMake forces `SEDSNET_ZSTD_WORKSPACE` ON, which brings SEDSnet's
+`honest-codec-caps`: the board advertises zstd decoding (`PAYLOAD_COMPRESSION`)
+only after `seds_init_zstd_workspace` reserved a decoder context, which it does
+only with `FC_ZSTD_DECODE` ON (off by default; see the README).
+`tests/test_payload_compression_disabled.py` checks it.

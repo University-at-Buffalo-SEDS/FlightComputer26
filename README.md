@@ -199,6 +199,27 @@ when the network is unavailable the last usable on-disk source is retained.
 The selected revision is printed during configure. An explicit CMake source
 override remains local and is never fetched or reset.
 
+### zstd payloads: neither sent nor decoded
+
+The FC never compresses SEDSnet payloads, and by default it does not decode
+them either: zstd's decoder context needs about 31 KB of RAM, which the H523
+does not have. SEDSnet is built with `SEDSNET_ZSTD_WORKSPACE`, so it advertises
+zstd decoding (the `PAYLOAD_COMPRESSION` link capability) only after
+`seds_init_zstd_workspace` has reserved a decoder context. The FC reserves
+none, so peers and relays send it plain payloads. zstd's compressor and
+decoder are replaced by stubs (`Core/Src/zstd_compress_stub.c`,
+`Core/Src/zstd_decode_stub.c`) that refuse every call; refused decode calls are
+counted in `g_zstd_decode_refused`.
+
+A board with the RAM (the 64 MB FC) turns decoding back on with one setting:
+configure with `-DFC_ZSTD_DECODE=ON`. That links zstd's decoder (about 17 KB
+of flash; the H523 image still links, but its RAM cannot hold the context) and
+makes `telemetry.c` reserve the decoder context before the router starts,
+from the SEDSnet heap (size that heap for it); discovery then advertises
+decoding. If the reservation fails
+the FC runs on without decoding and does not advertise it
+(`g_zstd_decode_init_result` holds the result).
+
 ### Default TLSF and compact storage
 
 ```sh

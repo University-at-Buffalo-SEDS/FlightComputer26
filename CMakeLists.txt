@@ -208,6 +208,25 @@ if (ENABLE_TELEMETRY)
     # frame leaves at once, as with SEDSnet 10.
     set(SEDSNET_BATCH_DELTA OFF CACHE BOOL "Keep SEDSnet delta batching out" FORCE)
     set(SEDSNET_BATCH_ZSTD OFF CACHE BOOL "Keep SEDSnet zstd batches out" FORCE)
+    # zstd payload decoding. SEDSnet's decoder context is about 31 KB of RAM,
+    # which the H523 does not have, so this FC neither decodes zstd nor
+    # advertises SEDSnet's PAYLOAD_COMPRESSION capability, and peers send it
+    # plain payloads. A board with the RAM (the 64 MB FC) sets this ON: the
+    # decoder is linked and telemetry.c reserves its context at start-up.
+    option(FC_ZSTD_DECODE
+        "Decode zstd SEDSnet payloads and advertise it (needs ~31 KB of SEDSnet heap)" OFF)
+    message(STATUS "zstd payload decoding:  ${FC_ZSTD_DECODE}")
+    # SEDSnet advertises zstd decoding only once seds_init_zstd_workspace has
+    # reserved a decoder context (its honest link capabilities); without this
+    # an embedded SEDSnet always advertises it.
+    set(SEDSNET_ZSTD_WORKSPACE ON CACHE BOOL
+        "zstd contexts from SEDSnet's allocator; decode advertised only when reserved" FORCE)
+    target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
+        FC_ZSTD_DECODE=$<BOOL:${FC_ZSTD_DECODE}>)
+    if (NOT FC_ZSTD_DECODE)
+        target_sources(${PROJECT_NAME} PRIVATE
+            ${CMAKE_SOURCE_DIR}/Core/Src/zstd_decode_stub.c)
+    endif()
 
     target_sources(${PROJECT_NAME} PRIVATE
         ${CMAKE_SOURCE_DIR}/Core/Src/telemetry.c

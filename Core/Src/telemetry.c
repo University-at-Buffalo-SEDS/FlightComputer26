@@ -118,6 +118,9 @@ volatile uint32_t g_telemetry_rx_ok __attribute__((used, externally_visible)) = 
 volatile uint32_t g_telemetry_rx_errors __attribute__((used, externally_visible)) = 0U;
 volatile uint32_t g_telemetry_rx_error_length __attribute__((used, externally_visible)) = 0U;
 volatile uint8_t g_telemetry_rx_error_prefix[16] __attribute__((used, externally_visible));
+#if FC_ZSTD_DECODE
+volatile int32_t g_zstd_decode_init_result __attribute__((used, externally_visible)) = SEDS_ERR;
+#endif
 volatile uint32_t g_telemetry_discovery_seen = 0U;
 volatile uint32_t g_telemetry_timesync_valid = 0U;
 volatile uint32_t g_telemetry_network_ready = 0U;
@@ -915,6 +918,13 @@ static SedsResult init_telemetry_router_locked(void) {
   tuning.batch_max_delay_ms = 0U;
   result = seds_set_runtime_tuning_config(&tuning);
   if (result != SEDS_OK) return result;
+#if FC_ZSTD_DECODE
+  /* zstd decoding (FC_ZSTD_DECODE, off on the H523): reserve the ~31 KB
+   * decoder context before the router and its sides exist, so discovery
+   * advertises PAYLOAD_COMPRESSION from the first announcement. If it does
+   * not fit, the FC carries on without decoding and does not advertise it. */
+  g_zstd_decode_init_result = seds_init_zstd_workspace(true, false, 11U);
+#endif
 
   r = seds_router_new(node_now_since_ms, NULL, locals,
                                               sizeof(locals) / sizeof(locals[0]));
