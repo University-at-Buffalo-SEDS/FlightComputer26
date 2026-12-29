@@ -68,6 +68,14 @@ int main(int argc,char**argv){assert(argc==2);const char*c=argv[1];
   assert(fc_recovery_request_startup(3)==-14);
   deliver(MARKED,T(2));             /* same marked stamp while the reset runs */
   assert(fc_recovery_epoch()==4&&owner.phase==RESET_FAILED&&fc_recovery_request_startup(3)==-10);
+ }else if(!strcmp(c,"completed_before_boundary")){
+  /* Reset completed, commissioning boundary not yet published (floor does
+   * not retire yet): a late copy of the latching Stop must not re-abort. */
+  reset_complete(0U);const uint32_t e=fc_recovery_epoch();unsigned latches=stop_latches;
+  deliver(BARE,T(1));
+  assert(!fc_recovery_abort_latched()&&fc_recovery_epoch()==e&&stop_latches==latches);
+  deliver(BARE,T(2));assert(fc_recovery_abort_latched()&&fc_recovery_epoch()==e+1);
+  deliver(BARE,T(2));assert(fc_recovery_epoch()==e+1);
  }else assert(!"unknown case");
  return 0;}
 '''
@@ -85,7 +93,7 @@ class FCRedeliveredAbortTests(unittest.TestCase):
   with tempfile.TemporaryDirectory()as tmp:
    p=Path(tmp);src=p/'test.c';src.write_text(stub+actual+HANDLER_STUB+telemetry[start:end]+MAIN);exe=p/'test'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-I',str(ROOT/'Core/Inc'),str(src),'-o',str(exe)],check=True)
-   for case in ['untimed_same_stamp','untimed_late_after_reset','new_press','beats_recovery','beats_recovery_marked']:
+   for case in ['untimed_same_stamp','untimed_late_after_reset','new_press','beats_recovery','beats_recovery_marked','completed_before_boundary']:
     with self.subTest(case=case):
      r=subprocess.run([str(exe),case],capture_output=True,text=True)
      self.assertEqual(r.returncode,0,r.stderr[-2000:])

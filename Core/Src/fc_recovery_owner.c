@@ -29,6 +29,10 @@ static volatile bool kf_stop;
  * can deliver one operator Abort more than once (retries, relays); every
  * copy carries the same original UTC and must not invalidate tickets again. */
 static volatile uint64_t latched_stop_source;
+/* A reset completed after that Stop: a late copy of it is retired from the
+ * owner's completion on, before the commissioning boundary is published and
+ * the recovery floor retires it. */
+static volatile bool latched_stop_retired;
 /* cold_ref.c (cold_ref.h): the backup-domain ABORT latch, IRQ-masked, and
  * the store task's wake for the Stop's ENDED write, unmasked. */
 void cold_ref_stop_latch_locked(void);
@@ -131,6 +135,12 @@ void fc_recovery_manual_stop_original_utc(uint64_t source)
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
     if(board_recovery_manual_time_retired(source)){__set_PRIMASK(mask);return;}
+    if (source != 0U && source != UINT64_MAX && !owner.manual_stop &&
+        latched_stop_retired && latched_stop_source == source) {
+        /* Late copy of the Stop a completed reset already cleared. */
+        __set_PRIMASK(mask);
+        return;
+    }
     if (source != 0U && source != UINT64_MAX && owner.manual_stop &&
         latched_stop_source == source && !reset_active()) {
         /* Same command identity while its latch still holds and no reset is
@@ -152,6 +162,7 @@ void fc_recovery_manual_stop_original_utc(uint64_t source)
     if (reset_active() || !sealed) owner.phase = RESET_FAILED;
     owner.manual_stop = true;
     latched_stop_source = source;
+    latched_stop_retired = false;
     owner.reset_inhibit = true;
     owner.new_flight = true;
     owner.verified_startup = false;
@@ -410,6 +421,7 @@ void fc_recovery_control_service(void)
             advance_epoch();
             owner.phase = RESET_IDLE;
             owner.manual_stop = false;
+            latched_stop_retired = true;
             owner.reset_inhibit = false;
             owner.verified_startup = true;
             owner.stop_handled = false;
