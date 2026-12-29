@@ -105,10 +105,13 @@ successful media flushes.
 Open `FlightComputer26.ioc`, allow CubeMX to update the selected STM32CubeH5
 package when desired, and choose **Generate Code** with the CMake toolchain.
 The `.ioc` owns the 86,016-byte ThreadX application pool. Board startup,
-persistent-variable restoration, and resilient optional-SD handling live in
-preserved `USER CODE` blocks plus `Core/Src/resilient_storage.c`; the top-level
+persistent-variable restoration, resilient optional-SD handling and the
+peripheral kernel-clock setup live in preserved `USER CODE` blocks plus
+`Core/Src/resilient_storage.c` and `Core/Src/board_rcc_periph.c`; the top-level
 CMake project reconnects all board-owned sources, LaunchCore, SEDSNet, the
 relocated application image, and hardware HASH after generation.
+A peripheral clock newly selected in CubeMX needs its HAL block copied into
+`board_rcc_periph.c`; `tests/test_rcc_periph_clock.py` fails until it is.
 
 After every regeneration, run `python3 build.py test --full --release`. The
 static regeneration contracts fail if CubeMX drops a protected hook, and the

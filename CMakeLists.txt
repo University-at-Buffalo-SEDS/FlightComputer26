@@ -80,6 +80,7 @@ target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
 
     ${CMAKE_SOURCE_DIR}/Core/Src/main.c
+    ${CMAKE_SOURCE_DIR}/Core/Src/board_rcc_periph.c
     ${CMAKE_SOURCE_DIR}/Core/Src/barometer.c
     ${CMAKE_SOURCE_DIR}/Core/Src/baro_reference.c
     ${CMAKE_SOURCE_DIR}/Core/Src/gyroscope.c

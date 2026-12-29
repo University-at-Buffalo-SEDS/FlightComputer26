@@ -20,6 +20,8 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 /* USER CODE BEGIN Includes */
+#include "board_rcc_periph.h" /* only the peripheral clocks the board uses */
+#define HAL_RCCEx_PeriphCLKConfig board_rcc_periph_clk_config
 
 /* USER CODE END Includes */
 extern DMA_HandleTypeDef handle_GPDMA1_Channel1;

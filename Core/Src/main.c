@@ -46,6 +46,8 @@
 #endif
 #include "resilient_storage.h"
 #define HAL_SD_Init flight_sd_init
+#include "board_rcc_periph.h" /* only the peripheral clocks the board uses */
+#define HAL_RCCEx_PeriphCLKConfig board_rcc_periph_clk_config
 #include "fcapi.h"
 
 #ifdef TEST_SENSORS
