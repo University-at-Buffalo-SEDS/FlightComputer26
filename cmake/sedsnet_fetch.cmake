@@ -42,6 +42,10 @@ FetchContent_Declare(
 )
 FetchContent_MakeAvailable(sedsnet)
 fc_verify_sedsnet_staticlib("${sedsnet_SOURCE_DIR}")
+# SEDSNET_ZSTD_WORKSPACE (CMakeLists.txt) must reach the SDK: without it an
+# embedded SEDSnet advertises zstd decoding the FC cannot do.
+fc_verify_sedsnet_feature("${sedsnet_SOURCE_DIR}" zstd-workspace
+    "SEDSNET_ZSTD_WORKSPACE: zstd decoding advertised only with a reserved decoder")
 
 # Copy the board schema during configure, before Ninja calculates whether the
 # Rust archive is stale. Deleting/touching files from a build-time dependency

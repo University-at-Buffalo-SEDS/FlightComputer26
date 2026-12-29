@@ -51,4 +51,7 @@ CMake forces `SEDSNET_ZSTD_WORKSPACE` ON, which brings SEDSnet's
 `honest-codec-caps`: the board advertises zstd decoding (`PAYLOAD_COMPRESSION`)
 only after `seds_init_zstd_workspace` reserved a decoder context, which it does
 only with `FC_ZSTD_DECODE` ON (off by default; see the README).
-`tests/test_payload_compression_disabled.py` checks it.
+`tests/test_payload_compression_disabled.py` checks it. Configure fails if the
+selected SDK's build command does not carry `--features zstd-workspace`
+(`fc_verify_sedsnet_feature` in `cmake/fc_sedsnet_artifact.cmake`), so an SDK
+that ignores the setting cannot silently advertise decoding again.

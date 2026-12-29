@@ -44,6 +44,18 @@ class OtaBuildScriptTests(unittest.TestCase):
         self.assertIn("-DSEDSNET_OFFLINE=OFF", commands[0])
         self.assertIn("-DSEDSNET_OFFLINE=ON", commands[1])
 
+    def test_zstd_decode_is_always_passed_and_off_unless_asked(self):
+        commands = []
+        with tempfile.TemporaryDirectory() as directory:
+            with mock.patch.object(build, "PROJECT", Path(directory)):
+                with mock.patch.object(build, "run", side_effect=commands.append):
+                    for argv in (["build", "--release", "--zstd-decode"], ["build", "--release"]):
+                        _, options = build.cli_build_options(build.make_parser().parse_args(argv))
+                        build.configure(Path(directory) / "build", "Release", options)
+        self.assertIn("-DFC_ZSTD_DECODE=ON", commands[0])
+        self.assertIn("-DFC_ZSTD_DECODE=OFF", commands[1], "a cached ON from the build before is reset")
+        self.assertNotIn("-DFC_ZSTD_DECODE=ON", commands[1])
+
     def test_release_builds_always_enable_size_and_lto_flags(self):
         source = Path(build.__file__).read_text(encoding="utf-8")
         self.assertIn(

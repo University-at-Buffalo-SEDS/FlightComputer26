@@ -112,6 +112,16 @@ class ZstdDecodeNotAdvertisedTests(unittest.TestCase):
         self.assertRegex(routing, r'AtomicBool::new\(cfg!\(feature = "std"\)\)')
         codec = (sdk / 'src/zstd_codec.rs').read_text()
         self.assertIn('set_zstd_decode_capable(has_dec || cfg!(feature = "std"))', codec)
+        # Without a reserved context an embedded zstd-workspace build refuses
+        # before zstd, never falling back to the malloc-backed one-shot calls.
+        self.assertRegex(codec, r'fn one_shot_available\(\) -> bool \{\s+'
+                                r'cfg!\(any\(feature = "std", not\(feature = "zstd-workspace"\)\)\)\s+\}')
+        for name, one_shot in (('decompress', 'zstd_safe::decompress('), ('compress', 'zstd_safe::compress(')):
+            body = codec[codec.index('pub(crate) fn %s(' % name):]
+            body = body[:body.index('\n}\n')]
+            refuse = re.search(r'if !one_shot_available\(\) \{\s+return None;\s+\}', body)
+            self.assertIsNotNone(refuse, name)
+            self.assertLess(refuse.end(), body.index(one_shot), name)
 
 
 if __name__ == '__main__':

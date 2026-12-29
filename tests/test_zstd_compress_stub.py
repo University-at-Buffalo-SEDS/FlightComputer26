@@ -82,7 +82,15 @@ PROGRAM = r'''
 #include "sedsnet.h"
 #include <stdio.h>
 #include <string.h>
-extern volatile uint32_t g_zstd_decode_refused __attribute__((weak));
+/* The FC build links zstd_decode_stub.c, which defines the refusal counter;
+ * the peer (-DPEER) links no stub and never names it, so no linker has to
+ * resolve an undefined symbol (Apple ld64 rejects even an undefined weak). */
+#ifndef PEER
+extern volatile uint32_t g_zstd_decode_refused;
+#define REFUSED ((long)g_zstd_decode_refused)
+#else
+#define REFUSED (-1L)
+#endif
 static void hex(const uint8_t *p, size_t n) { for (size_t i = 0; i < n; ++i) printf("%02x", p[i]); printf("\n"); }
 static int from_hex(const char *s, uint8_t *out) { int n = 0; while (s[0] && s[1] && sscanf(s, "%2hhx", &out[n]) == 1) { ++n; s += 2; } return n; }
 /* argv[1]: "zstd" packs compressible payloads compressed, "plain" never
@@ -106,7 +114,7 @@ int main(int argc, char **argv)
         SedsOwnedPacket *pkt = seds_pkt_unpack_owned(frame, (size_t)n);
         SedsPacketView got;
         if (!pkt || seds_owned_pkt_view(pkt, &got) != SEDS_OK)
-            printf("RX refused %ld\n", &g_zstd_decode_refused ? (long)g_zstd_decode_refused : -1L);
+            printf("RX refused %ld\n", REFUSED);
         else
             printf("RX %d %d\n", (int)got.payload_len, got.payload_len == sizeof text && !memcmp(got.payload, text, sizeof text));
         if (pkt) seds_owned_pkt_free(pkt);
@@ -118,6 +126,14 @@ int main(int argc, char **argv)
     return 0;
 }
 '''
+
+
+def _links_with_multiple_definitions(tmp: pathlib.Path) -> bool:
+    """Whether cc's linker accepts --allow-multiple-definition."""
+    probe = tmp / 'probe.c'
+    probe.write_text('int main(void) { return 0; }\n')
+    return subprocess.run(['cc', str(probe), '-Wl,--allow-multiple-definition', '-o', str(tmp / 'probe')],
+                          capture_output=True).returncode == 0
 
 
 class FcDecodeRefusalTests(unittest.TestCase):
@@ -139,15 +155,24 @@ class FcDecodeRefusalTests(unittest.TestCase):
             base = ['cc', '-std=c11', '-O1', '-Wall', '-Wextra', '-Werror', '-I' + str(pathlib.Path(sdk['header']).parent)]
             libs = [sdk['archive'], '-lpthread', '-lm', '-ldl']
             peer, fc = pathlib.Path(tmp) / 'peer', pathlib.Path(tmp) / 'fc'
-            subprocess.run(base + [str(src)] + libs + ['-o', str(peer)], check=True)
-            # The host SDK is an unoptimised archive that still pulls zstd for
-            # other symbols; the stubs, linked first, win.
-            subprocess.run(base + [str(src), str(ROOT / 'Core/Src/zstd_compress_stub.c'),
-                                   str(ROOT / 'Core/Src/zstd_decode_stub.c')] + libs +
-                           ['-Wl,--allow-multiple-definition', '-o', str(fc)], check=True)
+            subprocess.run(base + ['-DPEER', str(src)] + libs + ['-o', str(peer)], check=True)
             run = lambda *argv: subprocess.run(list(argv), capture_output=True, text=True, check=True).stdout.splitlines()
             compressed = run(str(peer), 'zstd')[0].split()
             self.assertEqual(compressed[2], '1', 'a codec-capable peer compresses this payload')
+            # The host SDK is an unoptimised archive whose zstd_safe objects
+            # pull zstd's compressor and decoder for other symbols, so the
+            # stubs can only win with the linker's multiple-definition option
+            # (GNU ld, gold, lld). A linker without it (Apple ld64) cannot
+            # link this image; the stubs' refuse-and-count contract is still
+            # covered there by ZstdDecodeStubTests.
+            fc_link = subprocess.run(base + [str(src), str(ROOT / 'Core/Src/zstd_compress_stub.c'),
+                                             str(ROOT / 'Core/Src/zstd_decode_stub.c')] + libs +
+                                     ['-Wl,--allow-multiple-definition', '-o', str(fc)],
+                                     capture_output=True, text=True)
+            if fc_link.returncode != 0:
+                if not _links_with_multiple_definitions(pathlib.Path(tmp)):
+                    self.skipTest('this linker has no --allow-multiple-definition')
+                self.fail(fc_link.stderr)
             out = run(str(fc), 'zstd', compressed[3])
             self.assertEqual(out[0], 'RX refused 1', 'the FC refuses it cleanly and counts it')
             self.assertEqual(out[1].split()[2], '0', 'the FC still packs uncompressed')

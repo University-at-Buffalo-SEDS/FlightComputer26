@@ -33,3 +33,26 @@ function(fc_verify_sedsnet_staticlib sdk_directory)
     endif()
     message(STATUS "FC SEDSnet artifact: staticlib (SDK command verified)")
 endfunction()
+
+function(fc_verify_sedsnet_feature sdk_directory feature why)
+    # Like the staticlib check: the SDK's actual build command must carry
+    # `--features <feature>`, so an SDK that ignores the setting asking for it
+    # fails here instead of building without it.
+    get_directory_property(_fc_sdk_args DIRECTORY "${sdk_directory}"
+                           DEFINITION RS_ARGS_BOOTSTRAP)
+    set(_fc_previous "")
+    set(_fc_feature_found FALSE)
+    foreach(_fc_arg IN LISTS _fc_sdk_args)
+        if(_fc_previous STREQUAL "--features" AND _fc_arg STREQUAL "${feature}")
+            set(_fc_feature_found TRUE)
+        endif()
+        set(_fc_previous "${_fc_arg}")
+    endforeach()
+    if(NOT _fc_feature_found)
+        message(FATAL_ERROR
+            "FlightComputer26 requires the SEDSnet feature '${feature}' (${why}), "
+            "but the selected SDK's build command does not pass --features ${feature}. "
+            "Refresh the selected SDK source. Selected source: ${sdk_directory}")
+    endif()
+    message(STATUS "FC SEDSnet feature: ${feature} (SDK command verified)")
+endfunction()

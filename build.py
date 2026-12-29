@@ -198,6 +198,7 @@ ALL_OPTIONS     = { "no-watchdog", "allocator-tlsf", "packet-store-compact", "se
                         "exspinlock",
                         "alloctest",
                         "fakestation",
+                        "zstddecode",
                         "factory",
                         "keep-settings",
                         "bootloader",
@@ -497,6 +498,9 @@ def configure(buildir: Path, preset: str, options: dict):
                 # Always explicit: a ground-test configure must never leave a
                 # cached ON behind for a later flight build in the same folder.
                 "-DINTEGRATED_GROUND_TEST=" + ("ON" if options.get("groundtest") or options.get("groundthrust") else "OFF"),
+                # Always explicit: a one-off decode configure must not stick to
+                # later builds of an H523 image in the same folder.
+                "-DFC_ZSTD_DECODE=" + ("ON" if options.get("zstddecode") else "OFF"),
                 *signing.cmake_args(PROJECT),
                 "-S", str(PROJECT),
                 "-B", str(buildir),
@@ -1109,6 +1113,7 @@ FLAG_HELP = {
     "exspinlock": ("export-spinlock", "Use the experimental library spinlock instead of a mutex."),
     "alloctest": ("alloc-test", "Enable allocation diagnostics."),
     "fakestation": ("fake-station", "Enable the simulated GroundStation task."),
+    "zstddecode": ("zstd-decode", "Decode zstd SEDSnet payloads and advertise it (FC_ZSTD_DECODE; needs ~31 KB of SEDSnet heap, which the H523 FC does not have)."),
     "groundtest": ("ground-test", "Integrated ground test image: the SD-card CSV replay and the thrust source after Launch, the real pyro outputs firing at the deployment events, with the network SD read service (also lists /IGT). Never for flight."),
     "groundthrust": ("ground-test-thrust", "Alias of --ground-test (the one ground-test image has the CSV replay and the thrust source)."),
     "stlink": ("stlink", "Open the ST-Link debugger after a Debug build."),

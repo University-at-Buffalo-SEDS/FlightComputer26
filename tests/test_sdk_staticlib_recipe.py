@@ -18,7 +18,7 @@ ROOT=Path(__file__).resolve().parents[1]
 MODULE=ROOT/'cmake/fc_sedsnet_artifact.cmake'
 
 class StaticlibRecipeTests(unittest.TestCase):
-    def configure(self, sdk_args, *, select=True, gate=True):
+    def configure(self, sdk_args, *, select=True, gate=True, feature=None):
         directory=tempfile.TemporaryDirectory(prefix='fc-sdk-artifact-')
         self.addCleanup(directory.cleanup)
         root=Path(directory.name);sdk=root/'sdk';sdk.mkdir()
@@ -45,6 +45,7 @@ project(fc_sdk_recipe_test NONE)
         if select:project+='fc_select_sedsnet_staticlib()\n'
         project+=f'set(PYTHON_FOR_TEST "{Path(sys.executable).as_posix()}")\nadd_subdirectory(sdk)\n'
         if gate:project+='fc_verify_sedsnet_staticlib("${CMAKE_CURRENT_SOURCE_DIR}/sdk")\n'
+        if feature:project+=f'fc_verify_sedsnet_feature("${{CMAKE_CURRENT_SOURCE_DIR}}/sdk" {feature} "test reason")\n'
         (root/'CMakeLists.txt').write_text(project)
         command=['cmake','-S',str(root),'-B',str(root/'build')]
         self.assertIsNotNone(shutil.which('ninja'),'Ninja is required for generated-command inspection')
@@ -94,3 +95,21 @@ list(APPEND RS_ARGS_BOOTSTRAP --crate-type "${SEDSNET_CRATE_TYPE}")
 endif()''',select=False,gate=False)
         self.assertEqual(result.returncode,0,result.stdout+result.stderr)
         self.assertEqual(self.generated_arguments(root),['build','--features','embedded'])
+
+    def test_required_feature_must_reach_the_generated_build_command(self):
+        staticlib='list(APPEND RS_ARGS_BOOTSTRAP --crate-type "${SEDSNET_CRATE_TYPE}")\n'
+        for args in ('', 'list(APPEND RS_ARGS_BOOTSTRAP zstd-workspace)',
+                     'list(APPEND RS_ARGS_BOOTSTRAP --features zstd-workspace-old)'):
+            _,result=self.configure(staticlib+args,feature='zstd-workspace')
+            self.assertNotEqual(result.returncode,0,args)
+            self.assertIn("requires the SEDSnet feature 'zstd-workspace'",result.stdout+result.stderr)
+        root,result=self.configure(staticlib+'list(APPEND RS_ARGS_BOOTSTRAP --features zstd-workspace)',feature='zstd-workspace')
+        self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+        self.assertIn('FC SEDSnet feature: zstd-workspace (SDK command verified)',result.stdout)
+        self.assertEqual(self.generated_arguments(root),
+                         ['build','--features','embedded','--crate-type','staticlib','--features','zstd-workspace'])
+
+    def test_fc_requires_the_zstd_workspace_feature(self):
+        fetch=(ROOT/'cmake/sedsnet_fetch.cmake').read_text()
+        self.assertLess(fetch.index('fc_verify_sedsnet_staticlib('),
+                        fetch.index('fc_verify_sedsnet_feature("${sedsnet_SOURCE_DIR}" zstd-workspace'))

@@ -212,7 +212,9 @@ decoder are replaced by stubs (`Core/Src/zstd_compress_stub.c`,
 counted in `g_zstd_decode_refused`.
 
 A board with the RAM (the 64 MB FC) turns decoding back on with one setting:
-configure with `-DFC_ZSTD_DECODE=ON`. That links zstd's decoder (about 17 KB
+build with `python3 build.py build --zstd-decode` (`-DFC_ZSTD_DECODE=ON`;
+build.py always passes the setting, so a one-off ON does not stick to later
+builds in the same folder). That links zstd's decoder (about 17 KB
 of flash; the H523 image still links, but its RAM cannot hold the context) and
 makes `telemetry.c` reserve the decoder context before the router starts,
 from the SEDSnet heap (size that heap for it); discovery then advertises
