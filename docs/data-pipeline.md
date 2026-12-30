@@ -233,6 +233,24 @@ sensor data (`log_telemetry_asynchronous`, `telemetry.c`).
   packets (`CAN_TX_MAX_PENDING`); data keeps 12 entries and 1536 B free for
   urgent traffic; a packet older than 1000 ms (`CAN_TX_MAX_AGE_MS`) is dropped.
 
+**CAN time-sync transmit stamps.** A time sync send (priority 254) asks
+`can_tx_queue_watch_next()` to watch the next submit; the FDCAN TX-complete
+interrupt stamps its last fragment and `telemetry_poll_timesync()` passes the
+stamp to `seds_router_note_frame_sent()`. Every path that loses the watched
+packet returns the watch to idle so the next exchange arms again: expiry
+(`CAN_TX_MAX_AGE_MS`) or reset while queued, the bus-off reset of a hardware
+buffer, a refused or oversize submit, a send refused before the queue
+(`can_tx_queue_watch_disarm()` after `can_bus_send_large`), and a completion
+that never arrives (abandoned after `CAN_TX_MAX_AGE_MS`).
+`g_can_tx_watch_abandoned` counts them; `tests/test_can_tx_queue.py` covers
+each path. Before this, an expiry or a bus-off left the watch stuck and CAN
+time sync used queue-handoff stamps until reboot. The code is the same as on
+GW, PB, RF and DAQ.
+`tests/test_can_timesync_clock.py` runs this queue between two real SEDSnet
+routers: the board's network time and the age of a station stamp (what the
+Launch and Deploy checks read) stay within 1 ms of the station before and after
+each of those losses, and transmit stamps resume.
+
 FC-side latency: a sample is published in the distribution or evaluation pass
 that consumes it, so network delay on the FC is the gate wait (up to 200 ms
 between published samples) plus CAN queueing, bounded at 1000 ms by the expiry.
