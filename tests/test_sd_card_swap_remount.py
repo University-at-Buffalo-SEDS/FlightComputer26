@@ -82,7 +82,9 @@ static const char new_csv[]="t_ms,ax,ay,az,gx,gy,gz\n0,0.1,0,9.81,0,0,0\n10,0.2,
 
 /* Formatted elsewhere (a laptop): the new card's CSV lives in other clusters. */
 static void prepare(Card *card,const char *csv,unsigned pad){
- Card *was=slot;slot=card;FX_MEDIA m;static ULONG c[128];
+ /* FileX (without FX_DISABLE_FORCE_MEMORY_OPERATION) does not clear the control block on
+    open and calls its open/close notify pointers when set: a stack FX_MEDIA must start zeroed. */
+ Card *was=slot;slot=card;FX_MEDIA m;memset(&m,0,sizeof m);static ULONG c[128];
  assert(fx_media_format(&m,card_driver,0,(UCHAR*)c,sizeof c,"SEDS",1,32,0,SECTORS,512,1,1,1)==FX_SUCCESS);
  assert(fx_media_open(&m,"host",card_driver,0,c,sizeof c)==FX_SUCCESS);
  assert(fx_directory_create(&m,"IGT")==FX_SUCCESS);
