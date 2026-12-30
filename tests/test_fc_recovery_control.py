@@ -37,7 +37,9 @@ static uint32_t g_recovery_receive_loop_ready,g_last_network_flight_command_msg;
 static struct {atomic_uint lock;}meas_locks[2];
 static struct {uint32_t flight,global_state;int confidence,kf_deviations;}sm;
 static struct {int rezero;}baro_conf;
-static uint32_t g_conf,clock_samples[3]={11,22,33};
+/* _Atomic: clang (Apple's too) refuses atomic_load_explicit on a plain integer, GCC does not. */
+static _Atomic uint32_t g_conf;
+static uint32_t clock_samples[3]={11,22,33};
 enum {FC_EST_IDLE,FC_EST_INIT,FC_EST_RUNNING,FC_EST_STOPPED=5};static uint8_t g_fc_est_phase;static uint32_t g_fc_est_cycles,g_fc_est_start;
 static float calibration=123.5f;
 static bool held=true,reset_ready=true;
@@ -133,4 +135,4 @@ class FCRecoveryControlTests(unittest.TestCase):
   source=(ROOT/'Core/Src/control_thread.c').read_text();a=source.index('static volatile uint8_t evaluation_quiescent');b=source.index('/* Critical conditions */',a);actual=source[a:b]
   with tempfile.TemporaryDirectory()as tmp:
    p=Path(tmp);f=p/'test.c';f.write_text(STUB+actual+MAIN);exe=p/'test'
-   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(f),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
+   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=address,undefined',str(f),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)

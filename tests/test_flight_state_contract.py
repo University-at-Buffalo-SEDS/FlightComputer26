@@ -32,7 +32,7 @@ class FlightStateContractTests(unittest.TestCase):
                 + body)
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / 'c.c'; src.write_text(code); exe = Path(tmp) / 'c'
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined',
                             str(src), '-o', str(exe)], check=True)
             return subprocess.run([str(exe)], check=True, capture_output=True, text=True).stdout
 

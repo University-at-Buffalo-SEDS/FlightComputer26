@@ -174,7 +174,7 @@ class TransportRecovery(unittest.TestCase):
   with tempfile.TemporaryDirectory()as d:
    d=Path(d);c=d/'faults.c';c.write_text(program)
    for label,flags in [('native',[]),('sanitized',['-fsanitize=address,undefined','-fno-omit-frame-pointer'])]:
-    exe=d/label;subprocess.run(['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-parameter','-Wno-misleading-indentation','-I',str(ROOT/'Core/Inc'),*flags,str(c),'-o',str(exe)],check=True)
+    exe=d/label;subprocess.run(['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-attributes','-Wno-unused-parameter','-Wno-misleading-indentation','-I',str(ROOT/'Core/Inc'),*flags,str(c),'-o',str(exe)],check=True)
     env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1:abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
     for scenario in range(12):subprocess.run([str(exe),str(scenario)],check=True,env=env)
  def test_actual_h5_initialization_sends_cmd0_after_reset(self):

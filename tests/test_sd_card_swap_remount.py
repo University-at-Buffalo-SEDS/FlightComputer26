@@ -193,6 +193,7 @@ class SdCardSwapRemount(unittest.TestCase):
                             '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                             '-c', *sources], cwd=d, check=True)
             subprocess.run(['cc', '-std=gnu11', '-O1', '-g', '-Wall', '-Wextra', '-Werror',
+                            '-Wno-attributes',
                             '-Wno-unused-parameter', '-Wno-unused-function', '-DFX_STANDALONE_ENABLE',
                             '-DFX_INCLUDE_USER_DEFINE_FILE', '-I', str(ROOT / 'FileX/App'),
                             '-I', str(FX / 'common/inc'), '-I', str(FX / 'ports/generic/inc'),

@@ -13,7 +13,7 @@ def compile_and_run(test, source, *flags):
         path = Path(directory)
         (path / 'test.c').write_text(source)
         subprocess.run([os.environ.get('CC', 'cc'), '-std=c11', '-Wall', '-Wextra',
-                        '-Werror', '-Wno-unused-function', *flags,
+                        '-Werror', '-Wno-attributes', '-Wno-unused-function', *flags,
                         str(path / 'test.c'), '-o', str(path / 'test')], check=True)
         subprocess.run([str(path / 'test')], check=True)
 

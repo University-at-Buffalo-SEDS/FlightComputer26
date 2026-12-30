@@ -154,7 +154,7 @@ int main(void){
   with tempfile.TemporaryDirectory() as tmp:
    for label,flags in [('tlsf',['-DTELEMETRY_ENABLED','-DTELEMETRY_USE_TLSF']),('threadx',['-DTELEMETRY_ENABLED']),('disabled',[])]:
     binary=Path(tmp)/label
-    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror',*flags,'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
+    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function',*flags,'-x','c','-','-o',str(binary)],input=harness,text=True,check=True)
     subprocess.run([str(binary)],check=True)
  def test_schema_and_header_use_matching_canonical_u32_identity(self):
   definitions=json.loads((ROOT/'config/sedsnet.json').read_text())

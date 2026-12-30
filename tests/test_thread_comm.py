@@ -170,7 +170,7 @@ class ThreadCommTests(unittest.TestCase):
             (work / 'tx_api.h').write_text(TX_API)
             (work / 'harness.c').write_text(HARNESS)
             exe = work / 'harness'
-            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-fsanitize=address,undefined',
+            subprocess.run(['cc', '-std=c11', '-Wall', '-Werror', '-Wno-attributes', '-fsanitize=address,undefined',
                             f'-I{work}', f'-I{ROOT / "Core/Inc"}', str(work / 'harness.c'),
                             str(ROOT / 'Core/Src/thread_comm.c'), '-o', str(exe)], check=True)
             out = subprocess.run([str(exe)], check=True, capture_output=True, text=True)

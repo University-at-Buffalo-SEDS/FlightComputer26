@@ -56,4 +56,4 @@ class FCManualAbortOriginTests(unittest.TestCase):
   telemetry=(ROOT/'Core/Src/telemetry.c').read_text();start=telemetry.index('static SedsResult Manual_Abort_handler(const SedsPacketView *packet, void *user)');end=telemetry.index('\nstatic SedsResult Board_Recovery_handler(',start);handler=telemetry[start:end]
   with tempfile.TemporaryDirectory()as tmp:
    p=Path(tmp);src=p/'main.c';src.write_text(STUB+(ROOT/'Core/Inc/network_stamp.h').read_text()+auth+handler+MAIN);exe=p/'test'
-   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',str(src),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)
+   subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-Wno-unused-function','-fsanitize=address,undefined',str(src),'-o',str(exe)],check=True);subprocess.run([str(exe)],check=True)

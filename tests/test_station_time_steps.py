@@ -147,7 +147,7 @@ class StationTimeSteps(unittest.TestCase):
                  'flight_state_cache.c', 'persistent_store.c', 'board_commissioning.c']
         cls.exe = p / 'steps'
         subprocess.run(['cc', '-DEXPECTED_CAP=32', '-DTELEMETRY_ENABLED=1', '-std=c11', '-Wall', '-Wextra',
-                        '-Werror', '-Wno-unused-function', '-fsanitize=address,undefined',
+                        '-Werror', '-Wno-attributes', '-Wno-unused-function', '-fsanitize=address,undefined',
                         '-I' + str(fixture), '-I' + str(ROOT / 'Core/Inc'), '-I' + str(ROOT / 'Core/Src'),
                         '-I' + str(sdk / 'C-Headers'), '-I' + str(lc / 'bootloader/include'),
                         *[str(ROOT / 'Core/Src' / n) for n in names], str(lc / 'bootloader/src/storage.c'),

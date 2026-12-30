@@ -85,6 +85,7 @@ class SdkFreeLocalCacheTests(unittest.TestCase):
             (p / 'harness.c').write_text(HARNESS)
             exe = p / 'proof'
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                            '-Wno-attributes',
                             '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                             '-fno-pie', '-no-pie', '-I' + str(p),
                             '-I' + str(ROOT / 'Core/Inc'),

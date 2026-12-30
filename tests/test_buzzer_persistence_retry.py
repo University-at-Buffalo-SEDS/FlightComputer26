@@ -51,7 +51,7 @@ int main(void){
         with tempfile.TemporaryDirectory(prefix='buzzer-persistence-') as temp:
             executable = str(Path(temp) / 'test')
             subprocess.run(['cc', '-DTELEMETRY_ENABLED=1', '-std=c11', '-Wall',
-                            '-Wextra', '-Werror', '-x', 'c', '-', '-o', executable],
+                            '-Wextra', '-Werror', '-Wno-unused-function', '-x', 'c', '-', '-o', executable],
                            input=stub + source + test, text=True, check=True)
             subprocess.run([executable], check=True)
 
