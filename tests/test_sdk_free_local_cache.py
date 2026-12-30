@@ -3,6 +3,7 @@
 No SDK-shaped types, router success or recovery authority is fabricated here.
 The firmware factory/full recovery tests separately bind the strict journal.
 """
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
@@ -87,7 +88,7 @@ class SdkFreeLocalCacheTests(unittest.TestCase):
             subprocess.run(['cc', '-std=c11', '-Wall', '-Wextra', '-Werror',
                             '-Wno-attributes',
                             '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                            '-fno-pie', '-no-pie', '-I' + str(p),
+                            *([] if sys.platform == 'darwin' else ['-fno-pie', '-no-pie']), '-I' + str(p),
                             '-I' + str(ROOT / 'Core/Inc'),
                             str(ROOT / 'Core/Src/flight_state_cache.c'),
                             str(p / 'harness.c'), '-o', str(exe)], check=True)

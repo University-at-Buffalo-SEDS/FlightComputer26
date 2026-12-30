@@ -1,4 +1,5 @@
 """Actual FC writer + resilience + DMA glue, with deterministic FileX/HAL faults."""
+import sys
 from pathlib import Path
 import subprocess, tempfile, unittest, os
 ROOT=Path(__file__).resolve().parents[1]
@@ -175,7 +176,7 @@ class TransportRecovery(unittest.TestCase):
    d=Path(d);c=d/'faults.c';c.write_text(program)
    for label,flags in [('native',[]),('sanitized',['-fsanitize=address,undefined','-fno-omit-frame-pointer'])]:
     exe=d/label;subprocess.run(['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-attributes','-Wno-unused-parameter','-Wno-misleading-indentation','-I',str(ROOT/'Core/Inc'),*flags,str(c),'-o',str(exe)],check=True)
-    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=1:abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
+    env=os.environ.copy();env['ASAN_OPTIONS']='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1';env['UBSAN_OPTIONS']='halt_on_error=1'
     for scenario in range(12):subprocess.run([str(exe),str(scenario)],check=True,env=env)
  def test_actual_h5_initialization_sends_cmd0_after_reset(self):
   hal=(ROOT/'Drivers/STM32H5xx_HAL_Driver/Src/stm32h5xx_hal_sd.c').read_text()

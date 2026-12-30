@@ -1,4 +1,5 @@
 """Actual pipeline/driver-origin gate, including FileX's structural error alias."""
+import sys
 from pathlib import Path
 import importlib.util, subprocess, tempfile, unittest, os, re
 ROOT=Path(__file__).resolve().parents[1]
@@ -84,4 +85,4 @@ class DriverWitness(unittest.TestCase):
    d=Path(d);src=d/'witness.c';src.write_text(program());exe=d/'witness'
    subprocess.run(['cc','-std=c11','-O1','-g','-Wall','-Wextra','-Werror','-Wno-unused-function','-Wno-attributes','-Wno-unused-parameter','-Wno-misleading-indentation','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I',str(ROOT/'Core/Inc'),str(src),'-o',str(exe)],check=True)
    for scenario in range(7):
-    with self.subTest(scenario=scenario):subprocess.run([str(exe),str(scenario)],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=1:abort_on_error=1',UBSAN_OPTIONS='halt_on_error=1'))
+    with self.subTest(scenario=scenario):subprocess.run([str(exe),str(scenario)],check=True,env=dict(os.environ,ASAN_OPTIONS='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1',UBSAN_OPTIONS='halt_on_error=1'))

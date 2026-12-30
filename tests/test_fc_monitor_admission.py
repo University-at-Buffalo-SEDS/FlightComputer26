@@ -1,4 +1,5 @@
 """Actual monitor/owner/pulse boundaries; old-source causal mode is read-only."""
+import sys
 from pathlib import Path
 import importlib.util
 import os
@@ -112,7 +113,7 @@ int main(int argc,char **argv){assert(argc==2);actual=Startup;
 '''
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp);src=directory/'test.c';src.write_text(stub+actual+sensors+monitor+main);exe=directory/'test'
-            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-pie','-no-pie','-I',str(SOURCE/'Core/Inc'),str(src),'-o',str(exe)],check=True)
+            subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined',*([] if sys.platform == 'darwin' else ['-fno-pie','-no-pie']),'-I',str(SOURCE/'Core/Inc'),str(src),'-o',str(exe)],check=True)
             cases=os.environ.get('FC_MONITOR_CAUSAL_CASES','accepted restored current requested lost_groundstation reset_active preflight preflight_armed').split()
             for case in cases:
                 with self.subTest(case=case):subprocess.run([str(exe),case],check=True)

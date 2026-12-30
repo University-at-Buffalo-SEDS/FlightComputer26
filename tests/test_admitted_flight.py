@@ -1,4 +1,5 @@
 """Actual recovery/pulse owner and evaluator regression; hardware/RTOS boundaries only."""
+import sys
 from pathlib import Path
 import os
 import subprocess
@@ -38,6 +39,6 @@ class AdmittedFlightTests(unittest.TestCase):
   with tempfile.TemporaryDirectory() as directory:
    out=Path(directory);src=build(out);exe=out/'probe'
    subprocess.run(['cc','-std=c11','-Wall','-Wextra','-Werror','-fsanitize=address,undefined','-fno-omit-frame-pointer','-I',str(BASE/'Core/Inc'),str(src),'-o',str(exe)],check=True)
-   env=dict(os.environ,ASAN_OPTIONS='detect_leaks=1')
+   env=dict(os.environ,ASAN_OPTIONS='detect_leaks=' + ('0' if sys.platform == 'darwin' else '1'))
    for case in ['prelaunch','accepted_before_eval','accepted_preboost','accepted_then_manual_stop','accepted_then_reset','storage_unready_seed','commissioning_seed','verified_watchdog_seed','stale_reset_no_revoke','manual_eval_stop','internal_not_authority','reset_then_fresh_launch','kf_false_detection_stop','kf_stop_from_postinit','kf_stop_refused_for_station_launch','kf_idle_and_refusals','kf_start','kf_start_refused','kf_status_station_launch','kf_status_false_detection_stop_reset_start']:
     with self.subTest(case=case):subprocess.run([str(exe),case],env=env,check=True)

@@ -7,6 +7,7 @@ dataset) and put back reads the old CSV bytes unless the volume is aborted and
 reopened. Abort writes nothing, so the old card's dirty cache never reaches the
 new one.
 """
+import sys
 from pathlib import Path
 import os, subprocess, tempfile, unittest
 
@@ -201,7 +202,7 @@ class SdCardSwapRemount(unittest.TestCase):
                             '-fno-omit-frame-pointer', str(d / 'swap.c'), *sorted(str(p) for p in d.glob('*.o')),
                             '-o', str(exe)], check=True)
             env = os.environ.copy()
-            env['ASAN_OPTIONS'] = 'detect_leaks=1:abort_on_error=1'
+            env['ASAN_OPTIONS'] = 'detect_leaks=' + ('0' if sys.platform == 'darwin' else '1') + ':abort_on_error=1'
             env['UBSAN_OPTIONS'] = 'halt_on_error=1'
             for scenario in range(5):
                 with self.subTest(scenario=scenario):

@@ -1,4 +1,5 @@
 """Actual FC reset owner/receiver regression; only hardware and RTOS mocked."""
+import sys
 from pathlib import Path
 import importlib.util,json,os,subprocess,tempfile,unittest
 BASE=Path(__file__).resolve().parents[1]
@@ -34,7 +35,7 @@ def build(out):
 class OtaResetCancellation(unittest.TestCase):
  def test_actual_reset_cancellation_and_released_owner_boundary(self):
   with tempfile.TemporaryDirectory() as d:
-   exe=build(Path(d));env=dict(os.environ,ASAN_OPTIONS='halt_on_error=1:detect_leaks=1',UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1')
+   exe=build(Path(d));env=dict(os.environ,ASAN_OPTIONS='halt_on_error=1:detect_leaks=' + ('0' if sys.platform == 'darwin' else '1'),UBSAN_OPTIONS='halt_on_error=1:print_stacktrace=1')
    for case in CASES:
     with self.subTest(case=case):subprocess.run([str(exe),case],check=True,env=env,timeout=5)
 if __name__=='__main__':unittest.main()
