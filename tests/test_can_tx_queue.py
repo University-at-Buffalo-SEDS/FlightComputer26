@@ -224,6 +224,34 @@ int main(void){
   free_slots=3;assert(can_tx_queue_submit(data,20,0x101)==HAL_OK);
   can_tx_queue_note_complete(7U);assert(!can_tx_queue_take_watched_sent(&got,&got_len,&sent));
   STAMPED(26);
+  // 8. A watch abandoned in a hardware buffer (state 3, 1000 ms)
+  // is never stamped by that buffer's late completion. FDCAN cannot reuse a
+  // buffer with a pending request, so the next watch sits in another buffer,
+  // and an add request clears the reused buffer's TXBTO bit, so a completion
+  // for the new watch's buffer is always the new frame's.
+  {const uint32_t before=g_can_tx_watch_abandoned;
+   can_tx_queue_watch_next();free_slots=3;latest_buffer=1U<<2;
+   assert(can_tx_queue_submit(data,20,0x101)==HAL_OK);     /* watched, buffer 2 */
+   tick+=1000;can_tx_queue_watch_next();      /* abandoned, re-armed */
+   assert(g_can_tx_watch_abandoned==before+1);
+   free_slots=3;latest_buffer=1U<<1;
+   assert(can_tx_queue_submit(data,21,0x101)==HAL_OK);     /* new watch, buffer 1 */
+   now_us=111;can_tx_queue_note_complete(1U<<2);           /* late, old buffer */
+   assert(!can_tx_queue_take_watched_sent(&got,&got_len,&sent));
+   now_us=222;can_tx_queue_note_complete(1U<<1);
+   assert(can_tx_queue_take_watched_sent(&got,&got_len,&sent)&&sent==222&&got_len==21);
+   // The late completion may also come before the next watch is placed.
+   can_tx_queue_watch_next();free_slots=3;latest_buffer=1U<<0;
+   assert(can_tx_queue_submit(data,22,0x101)==HAL_OK);     /* watched, buffer 0 */
+   tick+=1000;can_tx_queue_watch_next();
+   assert(g_can_tx_watch_abandoned==before+2);
+   now_us=333;can_tx_queue_note_complete(1U<<0);           /* late, before submit */
+   assert(!can_tx_queue_take_watched_sent(&got,&got_len,&sent));
+   free_slots=3;latest_buffer=1U<<2;
+   assert(can_tx_queue_submit(data,23,0x101)==HAL_OK);     /* new watch, buffer 2 */
+   now_us=444;can_tx_queue_note_complete(1U<<2);
+   assert(can_tx_queue_take_watched_sent(&got,&got_len,&sent)&&sent==444&&got_len==23);
+   can_tx_queue_service();}
   can_tx_queue_service();assert(allocations==frees&&!g_can_tx_queue_bytes);}
 }
 ''')
