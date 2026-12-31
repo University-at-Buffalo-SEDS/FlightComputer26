@@ -50,8 +50,11 @@ volatile uint32_t g_fc_watchdog_resume_gap_ms;
  * the first second of fresh barometer data decides, then MATCH or why not. */
 volatile uint32_t g_fc_watchdog_resume_check;
 static resume_check resume;
-_Static_assert(RESUME_ARMED == Armed && RESUME_LAUNCH == Launch && RESUME_COAST == Coast &&
-               RESUME_REEFING == Reefing && RESUME_LANDED == Landed, "resume_check.h states");
+/* Compared as int: the two enums are distinct types and gcc warns (-Wenum-compare). */
+_Static_assert((int)RESUME_ARMED == (int)Armed && (int)RESUME_LAUNCH == (int)Launch &&
+                   (int)RESUME_COAST == (int)Coast && (int)RESUME_REEFING == (int)Reefing &&
+                   (int)RESUME_LANDED == (int)Landed,
+               "resume_check.h states");
 _Static_assert(offsetof(__typeof__(retained), stop_seal) % sizeof(uint32_t) == 0U, "Atomic aligned Stop seal");
 static uint32_t image_id, actions, next_slot, sequence, action_slot, action_sequence;
 static bool clock_ready;
